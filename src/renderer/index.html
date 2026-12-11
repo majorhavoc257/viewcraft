@@ -10,7 +10,15 @@
   <div class="app">
     <header class="toolbar">
       <div class="brand"><div class="brand-mark" id="brandMark"></div>ViewCraft</div>
+      <div class="session-bar" id="sessionBar" hidden>
+        <span class="session-name" id="sessionName"></span>
+        <span class="pill" id="sessionSecurity"></span>
+      </div>
       <div class="spacer"></div>
+      <div class="session-actions" id="sessionActions" hidden>
+        <button class="btn small" id="btnCad" title="Send Ctrl+Alt+Del to the remote computer"></button>
+        <button class="btn small danger" id="btnDisconnect" title="Disconnect"></button>
+      </div>
       <button class="icon-btn" id="btnTheme" title="Switch light or dark"></button>
     </header>
 
@@ -28,6 +36,10 @@
       </section>
     </main>
 
+    <main class="viewer" id="viewer" hidden>
+      <canvas id="screen" tabindex="0"></canvas>
+    </main>
+
     <footer class="statusbar">
       <span id="status">Ready</span>
       <span class="spacer"></span>
@@ -36,7 +48,24 @@
   </div>
   <div class="toasts" id="toasts"></div>
 
+  <div class="backdrop" id="loginBackdrop" hidden>
+    <form class="dialog login" id="loginForm" autocomplete="off">
+      <div class="dialog-head"><span class="head-ic" id="loginIcon"></span><h2 id="loginTitle">Log in</h2></div>
+      <div class="dialog-body">
+        <p class="sub" id="loginSub"></p>
+        <div class="login-error" id="loginError" hidden></div>
+        <div class="field" id="userField"><label for="loginUser">Username</label><input class="input" id="loginUser" spellcheck="false" /></div>
+        <div class="field"><label for="loginPass">Password</label><input class="input" id="loginPass" type="password" /></div>
+      </div>
+      <div class="dialog-foot">
+        <button class="btn" type="button" id="loginCancel">Cancel</button>
+        <button class="btn primary" type="submit">Log in</button>
+      </div>
+    </form>
+  </div>
+
   <script src="icons.js"></script>
+  <script src="keys.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

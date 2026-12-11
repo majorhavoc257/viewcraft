@@ -89,10 +89,29 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .spin { width: 16px; height: 16px; border-radius: 50%; border: 2px solid color-mix(in srgb, currentColor 30%, transparent); border-top-color: currentColor; animation: spin 0.7s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
 
+/* ---------- viewer ---------- */
+.app.connected .home { display: none; }
+.viewer { position: relative; overflow: auto; background: #0e0f12; display: grid; place-items: center; min-height: 0; }
+.viewer canvas { display: block; outline: none; image-rendering: auto; box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.04), 0 10px 40px rgba(0, 0, 0, 0.5); }
+.viewer.actual { place-items: start; }
+.viewer.actual canvas { margin: auto; }
+.session-bar { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.session-name { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.session-actions { display: flex; gap: 6px; margin-right: 6px; }
+.head-ic { display: grid; place-items: center; width: 32px; height: 32px; border-radius: 9px; color: var(--c-blue); background: color-mix(in srgb, var(--c-blue) 13%, transparent); }
+.dialog.login { width: 400px; }
+.login-error { padding: 8px 10px; border-radius: 8px; color: var(--danger); background: color-mix(in srgb, var(--danger) 10%, transparent); font-size: 12.5px; }
+
 /* ---------- shared components (from ZipCraft) ---------- */
 .backdrop { position: fixed; inset: 0; background: rgba(15, 17, 22, 0.36); display: flex; align-items: center; justify-content: center; z-index: 50; animation: fade 0.12s ease-out; }
 @keyframes fade { from { opacity: 0; } }
 @keyframes pop { from { transform: translateY(6px) scale(0.985); opacity: 0; } }
+.dialog { width: 520px; max-width: calc(100vw - 40px); max-height: calc(100vh - 40px); display: flex; flex-direction: column; background: var(--surface); border-radius: 14px; box-shadow: var(--shadow); border: 1px solid var(--border); animation: pop 0.14s ease-out; }
+.dialog-head { display: flex; align-items: center; gap: 10px; padding: 16px 18px 8px; }
+.dialog-head h2 { margin: 0; font-size: 16px; font-weight: 600; flex: 1; }
+.dialog-body { padding: 8px 18px 4px; overflow: auto; display: flex; flex-direction: column; gap: 14px; }
+.dialog-foot { display: flex; justify-content: flex-end; align-items: center; gap: 8px; padding: 14px 18px 16px; }
+.dialog-foot .left { margin-right: auto; color: var(--muted); font-size: 12px; }
 .sub { color: var(--muted); font-size: 12.5px; margin: 0; line-height: 1.45; user-select: text; }
 .field { display: flex; flex-direction: column; gap: 6px; }
 .field > label { font-size: 12px; color: var(--muted); font-weight: 500; }

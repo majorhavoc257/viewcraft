@@ -4,10 +4,13 @@ const path = require('path');
 
 const { Settings } = require('./settings');
 const { parseAddress } = require('./address');
-const { probe } = require('./probe');
+const { RfbClient } = require('./vnc/client');
 
 let settings;
 let mainWindow = null;
+let session = null; // the RfbClient for the open connection
+const pendingCreds = new Map(); // id -> { resolve, reject }
+let credSeq = 0;
 
 const gotLock = app.requestSingleInstanceLock();
 if (!gotLock) {
@@ -72,12 +75,72 @@ handle('settings:set', (patch) => {
   return settings.set(patch);
 });
 handle('app:info', () => ({ version: app.getVersion(), dark: nativeTheme.shouldUseDarkColors }));
-handle('vnc:probe', async ({ address }) => {
-  const { host, port } = parseAddress(address);
-  const version = await probe(host, port);
-  settings.set({ lastHost: address });
-  return { host, port, version };
+
+// ---------------------------------------------------------------------------
+// VNC sessions
+// ---------------------------------------------------------------------------
+function send(channel, payload) {
+  if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(channel, payload);
+}
+
+// The client calls this when the server wants a password; the renderer shows the login dialog.
+function askCredentials(req, authError) {
+  return new Promise((resolve, reject) => {
+    const id = ++credSeq;
+    pendingCreds.set(id, { resolve, reject });
+    send('vnc:credentials', { id, ...req, error: authError || '' });
+  });
+}
+
+handle('vnc:credentials-reply', ({ id, cancel, username, password }) => {
+  const p = pendingCreds.get(id);
+  if (!p) return false;
+  pendingCreds.delete(id);
+  if (cancel) p.reject(Object.assign(new Error('Cancelled.'), { code: 'CANCELLED' }));
+  else p.resolve({ username: username || '', password: password || '' });
+  return true;
 });
+
+function endSession() {
+  if (!session) return;
+  const s = session;
+  session = null;
+  s.removeAllListeners();
+  s.close();
+}
+
+handle('vnc:connect', async ({ address, authError }) => {
+  const { host, port } = parseAddress(address);
+  endSession();
+  const client = new RfbClient({ host, port, getCredentials: (req) => askCredentials(req, authError) });
+  session = client;
+  client.on('update', (ops) => client === session && send('vnc:update', ops));
+  client.on('cursor', (c) => client === session && send('vnc:cursor', c));
+  client.on('bell', () => client === session && send('vnc:bell'));
+  client.on('closed', (reason) => {
+    if (client !== session) return;
+    session = null;
+    send('vnc:closed', { reason });
+  });
+  try {
+    const info = await client.connect();
+    settings.set({ lastHost: address });
+    if (mainWindow) mainWindow.setTitle(`${info.name || host} - ViewCraft`);
+    return { ...info, host, port };
+  } catch (e) {
+    if (session === client) session = null;
+    throw e;
+  }
+});
+
+handle('vnc:disconnect', () => {
+  endSession();
+  if (mainWindow) mainWindow.setTitle('ViewCraft');
+  return true;
+});
+
+ipcMain.on('vnc:pointer', (_e, { mask, x, y }) => session && session.pointer(mask, x, y));
+ipcMain.on('vnc:key', (_e, { down, keysym }) => session && session.key(down, keysym));
 
 app.whenReady().then(() => {
   if (!gotLock) return;

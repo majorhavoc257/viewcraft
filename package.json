@@ -1,7 +1,7 @@
 {
   "name": "viewcraft",
   "productName": "ViewCraft",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "A simple VNC viewer for Windows",
   "main": "src/main/main.js",
   "author": "Daniel",
@@ -30,7 +30,9 @@
       "package.json"
     ],
     "win": {
-      "target": ["nsis"],
+      "target": [
+        "nsis"
+      ],
       "icon": "build/icon.ico"
     },
     "nsis": {
@@ -42,5 +44,8 @@
       "shortcutName": "ViewCraft",
       "artifactName": "ViewCraft-Setup-${version}.exe"
     }
+  },
+  "dependencies": {
+    "pako": "^2.2.0"
   }
 }
