@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:" />
+  <title>ViewCraft</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div class="app">
+    <header class="toolbar">
+      <div class="brand"><div class="brand-mark" id="brandMark"></div>ViewCraft</div>
+      <div class="spacer"></div>
+      <button class="icon-btn" id="btnTheme" title="Switch light or dark"></button>
+    </header>
+
+    <main class="home" id="home">
+      <section class="connect-card">
+        <div class="big-tile" id="homeTile"></div>
+        <h1>Connect to a computer</h1>
+        <p class="sub">Type the name or IP address of a computer running a VNC server, such as a Raspberry Pi, a Mac with Screen Sharing on, or a Windows PC.</p>
+        <form class="connect-row" id="connectForm" autocomplete="off">
+          <input class="input big" id="address" placeholder="raspberrypi.local or 192.168.1.20" spellcheck="false" autofocus />
+          <button class="btn primary big" id="btnConnect" type="submit"></button>
+        </form>
+        <p class="hint">Add <b>:1</b> for display 1 (port 5901), or <b>::5905</b> for an exact port.</p>
+        <div class="result" id="result" hidden></div>
+      </section>
+    </main>
+
+    <footer class="statusbar">
+      <span id="status">Ready</span>
+      <span class="spacer"></span>
+      <span class="badge" id="version"></span>
+    </footer>
+  </div>
+  <div class="toasts" id="toasts"></div>
+
+  <script src="icons.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

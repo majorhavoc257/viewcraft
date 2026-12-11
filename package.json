@@ -1,0 +1,46 @@
+{
+  "name": "viewcraft",
+  "productName": "ViewCraft",
+  "version": "0.1.0",
+  "description": "A simple VNC viewer for Windows",
+  "main": "src/main/main.js",
+  "author": "Daniel",
+  "license": "UNLICENSED",
+  "private": true,
+  "scripts": {
+    "start": "electron .",
+    "test": "node --test test/",
+    "icons": "node scripts/make-icons.js",
+    "dist": "electron-builder --win nsis --x64 --publish never"
+  },
+  "devDependencies": {
+    "electron": "^45.7.0",
+    "electron-builder": "^26.18.0"
+  },
+  "build": {
+    "appId": "com.majorhavoc257.viewcraft",
+    "productName": "ViewCraft",
+    "copyright": "Copyright © 2026 Daniel",
+    "directories": {
+      "output": "dist",
+      "buildResources": "build"
+    },
+    "files": [
+      "src/**/*",
+      "package.json"
+    ],
+    "win": {
+      "target": ["nsis"],
+      "icon": "build/icon.ico"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "ViewCraft",
+      "artifactName": "ViewCraft-Setup-${version}.exe"
+    }
+  }
+}

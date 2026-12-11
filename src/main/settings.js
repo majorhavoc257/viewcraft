@@ -1,0 +1,35 @@
+'use strict';
+const fs = require('fs');
+const path = require('path');
+
+const DEFAULTS = {
+  theme: 'system', // system | light | dark
+  lastHost: '',
+};
+
+class Settings {
+  constructor(dir) {
+    this.file = path.join(dir, 'settings.json');
+    this.data = { ...DEFAULTS };
+    try {
+      Object.assign(this.data, JSON.parse(fs.readFileSync(this.file, 'utf8')));
+    } catch {
+      /* first run */
+    }
+  }
+  get(key) {
+    return key ? this.data[key] : { ...this.data };
+  }
+  set(patch) {
+    Object.assign(this.data, patch);
+    try {
+      fs.mkdirSync(path.dirname(this.file), { recursive: true });
+      fs.writeFileSync(this.file, JSON.stringify(this.data, null, 2));
+    } catch {
+      /* ignore write errors */
+    }
+    return this.get();
+  }
+}
+
+module.exports = { Settings, DEFAULTS };
