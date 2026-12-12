@@ -167,6 +167,56 @@ handle('window:fullscreen', ({ on }) => {
   return !!on;
 });
 
+// ---------------------------------------------------------------------------
+// Auto-update (installers come from the GitHub release feed in package.json build.publish)
+// ---------------------------------------------------------------------------
+let updater = null;
+let updateState = { state: 'idle' };
+function autoUpdater() {
+  if (!updater) {
+    updater = require('electron-updater').autoUpdater;
+    updater.autoDownload = true;
+    updater.autoInstallOnAppQuit = true;
+    updater.on('checking-for-update', () => setUpdate({ state: 'checking' }));
+    updater.on('update-not-available', () => setUpdate({ state: 'none', checkedAt: Date.now() }));
+    updater.on('update-available', (i) => setUpdate({ state: 'downloading', version: i.version, percent: 0 }));
+    updater.on('download-progress', (p) => setUpdate({ ...updateState, state: 'downloading', percent: Math.round(p.percent) }));
+    updater.on('update-downloaded', (i) => setUpdate({ state: 'ready', version: i.version }));
+    updater.on('error', (err) => setUpdate({ state: 'error', message: friendlyUpdateError(err) }));
+  }
+  return updater;
+}
+function friendlyUpdateError(err) {
+  const m = String((err && err.message) || err);
+  if (/404|Not Found|no published versions|Cannot find latest/i.test(m)) return 'No updates have been published yet.';
+  if (/ENOTFOUND|ETIMEDOUT|ECONNREFUSED|net::/i.test(m)) return 'Could not reach the update server. Check your internet connection.';
+  return m.split('\n')[0].slice(0, 200);
+}
+function setUpdate(s) {
+  updateState = s;
+  send('update:status', s);
+}
+async function checkForUpdates(manual) {
+  if (!app.isPackaged) {
+    setUpdate({ state: 'error', message: 'Updates only work in the installed app.' });
+    return updateState;
+  }
+  if (['checking', 'downloading', 'ready'].includes(updateState.state) && !manual) return updateState;
+  try {
+    await autoUpdater().checkForUpdates();
+  } catch (err) {
+    setUpdate({ state: 'error', message: friendlyUpdateError(err) });
+  }
+  return updateState;
+}
+handle('update:check', () => checkForUpdates(true));
+handle('update:status', () => updateState);
+handle('update:install', () => {
+  if (sessions) sessions.endAll();
+  autoUpdater().quitAndInstall(false, true);
+  return true;
+});
+
 app.whenReady().then(() => {
   if (!gotLock) return;
   settings = new Settings(app.getPath('userData'));
@@ -185,6 +235,8 @@ app.whenReady().then(() => {
     isFocused: () => !!(mainWindow && mainWindow.isFocused()),
   });
   createMainWindow();
+  if (app.isPackaged) setTimeout(() => checkForUpdates(false), 8000);
+  setInterval(() => app.isPackaged && checkForUpdates(false), 6 * 3600 * 1000);
 });
 
 app.on('window-all-closed', () => {

@@ -51,6 +51,30 @@
     setTimeout(() => el.remove(), action ? 9000 : 5000);
   }
 
+  // ---------------------------------------------------------------------------
+  // Updates: downloads quietly, then offers a restart. Click the version to check now.
+  // ---------------------------------------------------------------------------
+  function showUpdate(u) {
+    const badge = $('version');
+    if (!u) return;
+    if (u.state === 'checking') badge.textContent = 'Checking…';
+    else if (u.state === 'downloading') badge.textContent = `Updating ${u.percent || 0}%`;
+    else badge.textContent = `v${S.version}`;
+    if (u.state === 'ready' && S.readyShown !== u.version) {
+      S.readyShown = u.version;
+      badge.textContent = `v${u.version} ready`;
+      toast(`ViewCraft ${u.version} is ready.`, 'ok', { label: 'Restart to update', run: () => api.call('update:install') });
+    }
+    if (!S.manualUpdate) return;
+    if (u.state === 'none') {
+      S.manualUpdate = false;
+      toast(`You have the latest version (${S.version}).`, 'ok');
+    } else if (u.state === 'error') {
+      S.manualUpdate = false;
+      toast(u.message, 'err');
+    } else if (u.state === 'downloading' || u.state === 'ready') S.manualUpdate = false;
+  }
+
   const SECURITY_LABEL = {
     none: 'No password', vnc: 'VNC password', ard: 'Mac login', plain: 'Not encrypted', ra2ne: 'Encrypted login',
     tls: 'Encrypted', 'tls+vnc': 'Encrypted', 'tls+plain': 'Encrypted', ra2: 'Encrypted', anon: 'Encrypted', 'anon+vnc': 'Encrypted', 'anon+plain': 'Encrypted',
@@ -680,6 +704,14 @@
     $('brandMark').innerHTML = icon('monitor', 16);
     $('homeTile').innerHTML = icon('monitor', 34, '', true);
     $('version').textContent = `v${info.version}`;
+    S.version = info.version;
+    $('version').title = 'Check for updates';
+    $('version').addEventListener('click', async () => {
+      S.manualUpdate = true;
+      $('version').textContent = 'Checking…';
+      showUpdate(await api.call('update:check'));
+    });
+    api.onUpdateStatus(showUpdate);
     $('address').value = S.settings.lastHost || '';
     $('address').select();
     $('btnImport').innerHTML = `${icon('import', 14)}Import`;

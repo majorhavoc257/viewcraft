@@ -90,6 +90,8 @@ button, input, select, textarea { font: inherit; color: inherit; }
 
 .statusbar { display: flex; align-items: center; gap: 14px; height: 28px; padding: 0 12px; background: var(--surface); border-top: 1px solid var(--border); color: var(--muted); font-size: 12px; }
 .statusbar .badge { padding: 1px 8px; border-radius: 999px; background: var(--surface-2); color: var(--muted); }
+#version { cursor: pointer; }
+#version:hover { color: var(--text); }
 
 /* ---------- home ---------- */
 .home { display: flex; flex-direction: column; align-items: center; padding: 48px 24px 32px; overflow: auto; gap: 36px; }

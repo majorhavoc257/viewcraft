@@ -28,6 +28,7 @@ contextBridge.exposeInMainWorld('api', {
   onCredentials: (fn) => on('vnc:credentials', fn),
   onConfirm: (fn) => on('vnc:confirm', fn),
   onFullscreen: (fn) => on('window:fullscreen', fn),
+  onUpdateStatus: (fn) => on('update:status', fn),
   // Real disk path of a file dropped from Explorer.
   pathForFile: (file) => {
     try {

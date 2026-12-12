@@ -65,6 +65,22 @@ npm run dist     # build the Windows installer into dist/
 Every push to `main` builds the installer on GitHub Actions (the run's **ViewCraft-Setup** artifact).
 To publish a release, bump `version` in `package.json` and push to `main`: the build publishes the installer as release `vX.Y.Z` when that release doesn't exist yet.
 
+### Auto-updates
+
+The app checks for updates on start and every 6 hours (click the version in the status bar to check now), downloads in the background and offers **Restart to update**. It reads the feed from the public repo `majorhavoc257/viewcraft-releases` (because this repo is private). For that to work:
+
+1. Create the public repo `majorhavoc257/viewcraft-releases` (empty is fine).
+2. Add a repo secret `RELEASES_TOKEN` here: a fine-grained token with *Contents: read and write* on `viewcraft-releases`.
+
+Each release then gets copied there with `latest.yml`, the installer and its blockmap.
+
+### Code signing
+
+Unsigned builds work but show a SmartScreen warning. The build signs automatically when either is set up:
+
+- **Certificate file (.pfx):** secrets `WIN_CSC_LINK` (the .pfx as base64) and `WIN_CSC_KEY_PASSWORD`.
+- **Azure Artifact Signing** (like ZipCraft): secrets `AZURE_TENANT_ID`, `AZURE_CLIENT_ID`, `AZURE_CLIENT_SECRET` and variables `AZURE_SIGNING_ENDPOINT`, `AZURE_SIGNING_ACCOUNT`, `AZURE_SIGNING_PROFILE`, `AZURE_SIGNING_PUBLISHER`.
+
 ## Layout
 
 - `src/main/` — Electron main process: window, settings, networking.

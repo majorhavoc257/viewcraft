@@ -1,7 +1,7 @@
 {
   "name": "viewcraft",
   "productName": "ViewCraft",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "description": "A simple VNC viewer for Windows",
   "main": "src/main/main.js",
   "author": "Daniel",
@@ -20,7 +20,7 @@
   "build": {
     "appId": "com.majorhavoc257.viewcraft",
     "productName": "ViewCraft",
-    "copyright": "Copyright © 2026 Daniel",
+    "copyright": "Copyright \u00a9 2026 Daniel",
     "directories": {
       "output": "dist",
       "buildResources": "build"
@@ -44,9 +44,18 @@
       "createStartMenuShortcut": true,
       "shortcutName": "ViewCraft",
       "artifactName": "ViewCraft-Setup-${version}.exe"
-    }
+    },
+    "publish": [
+      {
+        "provider": "github",
+        "owner": "majorhavoc257",
+        "repo": "viewcraft-releases",
+        "releaseType": "release"
+      }
+    ]
   },
   "dependencies": {
+    "electron-updater": "^6.8.11",
     "pako": "^2.2.0",
     "ssh2": "^1.17.0"
   }
