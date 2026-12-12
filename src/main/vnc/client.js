@@ -24,7 +24,7 @@ const QUALITY = {
 };
 function encodingList(preset) {
   const q = QUALITY[preset] || QUALITY.balanced;
-  const list = [D.ENC.COPYRECT, ...q.encodings, D.ENC.RRE, D.ENC.RAW, D.ENC.CURSOR, D.ENC.DESKTOP_SIZE, D.ENC.EXT_DESKTOP_SIZE, D.ENC.LAST_RECT];
+  const list = [D.ENC.COPYRECT, ...q.encodings, D.ENC.RRE, D.ENC.RAW, D.ENC.CURSOR, D.ENC.DESKTOP_SIZE, D.ENC.EXT_DESKTOP_SIZE, D.ENC.LAST_RECT, D.ENC.FENCE];
   if (q.jpeg !== null) list.push(D.ENC.JPEG_QUALITY_0 + q.jpeg);
   list.push(D.ENC.COMPRESS_LEVEL_0 + q.compress);
   return list;
@@ -57,7 +57,9 @@ class RfbClient extends EventEmitter {
   // Resolves once the session is up and the first screen has been asked for.
   async connect() {
     const { host, port } = this.opts;
-    this.sock = await new Promise((resolve, reject) => {
+    // A custom stream (for example an SSH tunnel) can stand in for the TCP connection.
+    if (this.opts.connectStream) this.sock = await this.opts.connectStream();
+    else this.sock = await new Promise((resolve, reject) => {
       const s = net.connect({ host, port });
       const t = setTimeout(() => {
         s.destroy();
@@ -72,7 +74,7 @@ class RfbClient extends EventEmitter {
         reject(new Error(friendlyNetError(e, host, port)));
       });
     });
-    this.sock.setNoDelay(true);
+    if (this.sock.setNoDelay) this.sock.setNoDelay(true);
     this.r = new Reader(this.sock);
     try {
       await this.handshake();
@@ -282,11 +284,50 @@ class RfbClient extends EventEmitter {
           const h = await r.read(7);
           const text = (await r.read(h.readUInt32BE(3))).toString('latin1');
           this.emit('clipboard', text);
+        } else if (type === 248) await this.fence();
+        else if (type === 150) {
+          /* EndOfContinuousUpdates: nothing to do */
         } else throw new Error(`The server sent a message ViewCraft doesn't understand (type ${type}).`);
       }
     } catch (e) {
       this.close(this.closed ? null : e);
     }
+  }
+
+  // Fence messages: answer the server's, and time our own to measure the round trip.
+  async fence() {
+    const h = await this.r.read(8);
+    const flags = h.readUInt32BE(3);
+    const payload = await this.r.read(h[7]);
+    this.fenceSupported = true;
+    if (flags & 0x80000000) {
+      this.sendFence(flags & 7, payload);
+    } else if (payload.length === 11 && payload.toString('latin1', 0, 3) === 'vcp') {
+      const sent = Number(payload.readBigUInt64BE(3));
+      this.emit('rtt', Date.now() - sent);
+    }
+  }
+
+  sendFence(flags, payload) {
+    const b = Buffer.alloc(9);
+    b[0] = 248;
+    b.writeUInt32BE(flags >>> 0, 4);
+    b[8] = payload.length;
+    this.write(Buffer.concat([b, payload]));
+  }
+
+  // Measures latency if the server supports fences (TigerVNC and others); otherwise does nothing.
+  ping() {
+    if (!this.fenceSupported) return false;
+    const p = Buffer.alloc(11);
+    p.write('vcp', 0, 'latin1');
+    p.writeBigUInt64BE(BigInt(Date.now()), 3);
+    this.sendFence(0x80000000, p);
+    return true;
+  }
+
+  bytesIn() {
+    return this.r ? this.r.total : 0;
   }
 
   async framebufferUpdate() {
@@ -327,9 +368,19 @@ class RfbClient extends EventEmitter {
           this.resize(w, ht, ops);
           break;
         case D.ENC.EXT_DESKTOP_SIZE: {
-          const screens = (await r.read(4))[0];
-          await r.read(screens * 16);
-          if (y === 0) this.resize(w, ht, ops); // y is the status: 0 means the change worked
+          const count = (await r.read(4))[0];
+          const raw = await r.read(count * 16);
+          if (y === 0) {
+            // y is the status: 0 means the layout is valid. Each screen is one monitor.
+            const screens = [];
+            for (let k = 0; k < count; k++) {
+              const o = k * 16;
+              screens.push({ id: raw.readUInt32BE(o), x: raw.readUInt16BE(o + 4), y: raw.readUInt16BE(o + 6), w: raw.readUInt16BE(o + 8), h: raw.readUInt16BE(o + 10) });
+            }
+            this.screens = screens;
+            this.emit('screens', screens);
+            if (w !== this.width || ht !== this.height) this.resize(w, ht, ops);
+          }
           break;
         }
         default:

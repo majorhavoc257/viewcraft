@@ -8,7 +8,9 @@ class Reader {
     this.len = 0;
     this.err = null;
     this.waiter = null;
+    this.total = 0; // bytes received, for the speed readout
     this.onData = (c) => {
+      this.total += c.length;
       this.chunks.push(c);
       this.len += c.length;
       this.wake();

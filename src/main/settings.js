@@ -7,6 +7,7 @@ const DEFAULTS = {
   lastHost: '',
   connections: [], // see connections.js
   bounds: null, // last window size and position
+  shortcuts: [], // [{ label, keys: [keysym] }] for the keys menu
 };
 
 class Settings {

@@ -15,6 +15,7 @@ const ENC = {
   DESKTOP_SIZE: -223,
   LAST_RECT: -224,
   EXT_DESKTOP_SIZE: -308,
+  FENCE: -312,
   JPEG_QUALITY_0: -32, // -32 + quality (0-9)
   COMPRESS_LEVEL_0: -256, // -256 + level (0-9)
 };

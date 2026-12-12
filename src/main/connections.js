@@ -19,7 +19,7 @@ class Connections {
   list() {
     return this.all()
       .sort((a, b) => (b.lastUsed || 0) - (a.lastUsed || 0))
-      .map(({ secret, certFingerprint, ...c }) => ({ ...c, hasPassword: !!secret }));
+      .map(({ secret, certFingerprint, sshHostKey, ...c }) => ({ ...c, hasPassword: !!secret }));
   }
 
   find(id) {
@@ -33,6 +33,23 @@ class Connections {
 
   save(list) {
     this.store.set({ connections: list });
+  }
+
+  // Adds a computer without connecting (for imports). Returns false if it's already saved.
+  add({ address, name, username }) {
+    if (!address || this.findByAddress(address)) return false;
+    const list = this.all();
+    list.push({ id: crypto.randomUUID(), address: String(address).trim(), name: name || '', username: username || '', scale: 'fit', created: Date.now(), lastUsed: 0 });
+    this.save(list);
+    return true;
+  }
+
+  setField(id, key, value) {
+    const list = this.all();
+    const c = list.find((x) => x.id === id);
+    if (!c) return;
+    c[key] = value;
+    this.save(list);
   }
 
   // Called after a successful connection.
@@ -56,7 +73,10 @@ class Connections {
     const list = this.all();
     const c = list.find((x) => x.id === id);
     if (!c) throw new Error('That computer is no longer saved.');
-    for (const k of ['name', 'address', 'username', 'scale', 'quality', 'viewOnly']) if (patch[k] !== undefined) c[k] = String(patch[k]).trim();
+    for (const k of ['name', 'address', 'username', 'scale', 'quality', 'screen', 'mac']) if (patch[k] !== undefined) c[k] = String(patch[k]).trim();
+    if (patch.viewOnly !== undefined) c.viewOnly = !!patch.viewOnly;
+    if (patch.ssh !== undefined && !patch.ssh) delete c.sshHostKey; // turning SSH off forgets its host key
+    if (patch.ssh !== undefined) c.ssh = patch.ssh && patch.ssh.host ? sshTarget(patch.ssh) : null;
     if (patch.forgetPassword) delete c.secret;
     this.save(list);
     return this.list();
@@ -86,6 +106,18 @@ class Connections {
       this.save(list);
     }
   }
+}
+
+// "host" or "host:port" (port 22 by default).
+function sshTarget({ host, port, username }) {
+  let h = String(host).trim();
+  let p = Number(port) || 22;
+  const m = h.match(/^([^:]+):(\d+)$/);
+  if (m) {
+    h = m[1];
+    p = Number(m[2]);
+  }
+  return { host: h, port: p, username: String(username || '').trim() };
 }
 
 function normalise(address) {

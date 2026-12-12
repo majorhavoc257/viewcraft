@@ -2,23 +2,30 @@
 <html lang="en">
 <head>
   <meta charset="utf-8" />
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src blob:" />
   <title>ViewCraft</title>
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
-  <div class="app">
+  <div class="app" id="app">
     <header class="toolbar">
       <div class="brand"><div class="brand-mark" id="brandMark"></div>ViewCraft</div>
-      <div class="session-bar" id="sessionBar" hidden>
-        <span class="session-name" id="sessionName"></span>
-        <span class="pill" id="sessionSecurity"></span>
-      </div>
+      <nav class="tabs" id="tabs"></nav>
       <div class="spacer"></div>
       <div class="session-actions" id="sessionActions" hidden>
+        <select class="input small" id="quality" title="Picture quality">
+          <option value="best">Best quality</option>
+          <option value="balanced">Balanced</option>
+          <option value="fast">Fastest</option>
+        </select>
+        <button class="icon-btn" id="btnScreens" title="Choose a monitor" hidden></button>
+        <button class="icon-btn" id="btnViewOnly" title="View only (don't send mouse or keyboard)"></button>
+        <button class="icon-btn" id="btnKeys" title="Send keys and shortcuts"></button>
+        <button class="icon-btn" id="btnFiles" title="Files (needs SSH)"></button>
+        <button class="icon-btn" id="btnShot" title="Save a screenshot"></button>
+        <button class="icon-btn" id="btnRecord" title="Record the session"></button>
         <button class="icon-btn" id="btnScale" title="Fit to window or actual size"></button>
         <button class="icon-btn" id="btnFullscreen" title="Full screen (Ctrl+Alt+Enter)"></button>
-        <button class="btn small" id="btnCad" title="Send Ctrl+Alt+Del to the remote computer"></button>
         <button class="btn small danger" id="btnDisconnect" title="Disconnect"></button>
       </div>
       <button class="icon-btn" id="btnTheme" title="Switch light or dark"></button>
@@ -36,26 +43,23 @@
         <p class="hint">Add <b>:1</b> for display 1 (port 5901), or <b>::5905</b> for an exact port.</p>
         <div class="result" id="result" hidden></div>
       </section>
-      <section class="saved" id="saved" hidden>
-        <h2>Your computers</h2>
+      <section class="saved" id="saved">
+        <div class="saved-head">
+          <h2>Your computers</h2>
+          <span class="spacer"></span>
+          <button class="btn small" id="btnImport" title="Import from RealVNC, TightVNC or UltraVNC .vnc files"></button>
+        </div>
         <div class="saved-grid" id="savedGrid"></div>
+        <p class="hint empty-saved" id="emptySaved">Computers you connect to show up here.</p>
       </section>
     </main>
 
-    <main class="viewer" id="viewer" hidden>
-      <canvas id="screen" tabindex="0"></canvas>
-      <div class="lost" id="lost" hidden>
-        <div class="lost-card">
-          <span class="spin"></span>
-          <div><b>Connection lost</b><div class="hint" id="lostText"></div></div>
-          <button class="btn small" id="lostCancel">Cancel</button>
-        </div>
-      </div>
-    </main>
+    <div class="viewers" id="viewers" hidden></div>
 
     <footer class="statusbar">
       <span id="status">Ready</span>
       <span class="spacer"></span>
+      <span class="stats" id="stats"></span>
       <span class="badge" id="version"></span>
     </footer>
   </div>
@@ -63,7 +67,7 @@
 
   <div class="fs-bar" id="fsBar" hidden>
     <span class="fs-name" id="fsName"></span>
-    <button class="btn small" id="fsCad">Ctrl+Alt+Del</button>
+    <button class="btn small" id="fsKeys">Keys</button>
     <button class="btn small" id="fsExit"></button>
     <button class="btn small danger" id="fsDisconnect">Disconnect</button>
   </div>
@@ -75,6 +79,12 @@
         <div class="field"><label for="editName">Name</label><input class="input" id="editName" spellcheck="false" /></div>
         <div class="field"><label for="editAddress">Address</label><input class="input" id="editAddress" spellcheck="false" /></div>
         <div class="field" id="editUserField"><label for="editUser">Username</label><input class="input" id="editUser" spellcheck="false" /></div>
+        <div class="field"><label for="editMac">MAC address for Wake-on-LAN</label><input class="input" id="editMac" placeholder="optional, like b8:27:eb:12:34:56" spellcheck="false" /></div>
+        <label class="check"><input type="checkbox" id="editSsh" /> Connect through SSH</label>
+        <div class="row2" id="sshFields" hidden>
+          <div class="field"><label for="editSshHost">SSH host</label><input class="input" id="editSshHost" placeholder="same computer (host or host:port)" spellcheck="false" /></div>
+          <div class="field"><label for="editSshUser">SSH username</label><input class="input" id="editSshUser" spellcheck="false" /></div>
+        </div>
         <label class="check" id="editForgetRow"><input type="checkbox" id="editForget" /> Forget the saved password</label>
       </div>
       <div class="dialog-foot">
@@ -84,6 +94,32 @@
         <button class="btn primary" type="submit">Save</button>
       </div>
     </form>
+  </div>
+
+  <div class="backdrop" id="shortcutBackdrop" hidden>
+    <form class="dialog login" id="shortcutForm" autocomplete="off">
+      <div class="dialog-head"><span class="head-ic" id="shortcutIcon"></span><h2>New shortcut</h2></div>
+      <div class="dialog-body">
+        <p class="sub">Press the key combination to send, then give it a name.</p>
+        <div class="keycap-box" id="shortcutKeys" tabindex="0">Press keys…</div>
+        <div class="field"><label for="shortcutName">Name</label><input class="input" id="shortcutName" spellcheck="false" /></div>
+      </div>
+      <div class="dialog-foot">
+        <button class="btn" type="button" id="shortcutCancel">Cancel</button>
+        <button class="btn primary" type="submit">Add</button>
+      </div>
+    </form>
+  </div>
+
+  <div class="backdrop" id="filesBackdrop" hidden>
+    <div class="dialog wide">
+      <div class="dialog-head"><span class="head-ic" id="filesIcon"></span><h2 id="filesTitle">Files</h2><button class="icon-btn" id="filesClose"></button></div>
+      <div class="dialog-body">
+        <div class="inline"><button class="icon-btn" id="filesUp" title="Up one folder"></button><div class="pathline" id="filesPath"></div><button class="btn small" id="filesUpload"></button></div>
+        <div class="table files" id="filesList"></div>
+        <p class="hint">Drop files on the remote screen to upload them to this folder. Double-click a file to download it.</p>
+      </div>
+    </div>
   </div>
 
   <div class="backdrop" id="confirmBackdrop" hidden>
@@ -105,7 +141,7 @@
         <div class="login-error" id="loginError" hidden></div>
         <div class="field" id="userField"><label for="loginUser">Username</label><input class="input" id="loginUser" spellcheck="false" /></div>
         <div class="field"><label for="loginPass">Password</label><input class="input" id="loginPass" type="password" /></div>
-        <label class="check"><input type="checkbox" id="loginRemember" checked /> Remember password on this PC</label>
+        <label class="check" id="loginRememberRow"><input type="checkbox" id="loginRemember" checked /> Remember password on this PC</label>
       </div>
       <div class="dialog-foot">
         <button class="btn" type="button" id="loginCancel">Cancel</button>
@@ -116,6 +152,8 @@
 
   <script src="icons.js"></script>
   <script src="keys.js"></script>
+  <script src="menu.js"></script>
+  <script src="session.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

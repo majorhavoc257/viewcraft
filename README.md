@@ -22,6 +22,18 @@ A simple VNC viewer for Windows, in the same style as ZipCraft. It connects to a
   touch the top edge for a bar with Ctrl+Alt+Del, exit and disconnect.
 - If the connection drops, the last picture stays up and ViewCraft reconnects on its own (5 tries over about 30 seconds).
 - The window remembers its size and position.
+- Tabs: connect to several computers at once (Ctrl+Alt+PageUp/PageDown switches tabs).
+- The home page shows a picture of each computer's screen from last time. Right-click or ⋯ for Edit, Wake up, Remove.
+- View-only mode, and quality presets (Best, Balanced, Fastest) with a live fps, speed and latency readout.
+  Latency needs a server that supports fences (TigerVNC does).
+- Keys menu: Ctrl+Alt+Del, Windows key combos, Mac Cmd combos, plus your own recorded shortcuts.
+- Screenshots (Pictures\ViewCraft) and screen recordings as WebM (Videos\ViewCraft).
+- Multi-monitor servers: pick one monitor or all of them.
+- Touch: tap to click, drag, long-press or two-finger tap to right-click, two fingers to scroll. Pens work like a mouse.
+- Wake-on-LAN: add a MAC address to a computer; ViewCraft offers to wake it when it doesn't answer.
+- SSH: set a computer to connect through SSH (key from Pageant or ~/.ssh, or a password). The VNC connection is
+  tunnelled, and the Files button and drag-and-drop transfer files over SFTP.
+- Import .vnc files from RealVNC, TightVNC and UltraVNC viewers (passwords aren't imported).
 - Logins: no password, VNC password, Mac Screen Sharing account login (Apple's type 30), RSA-AES (RA2, RA2ne,
   RA2_256, RA2ne_256: TigerVNC 1.13+, wayvnc), and VeNCrypt: certificate TLS (X509Vnc/Plain/None) and anonymous TLS
   (TLSVnc/Plain/None, TigerVNC's default). Electron's TLS library has no anonymous cipher suites, so

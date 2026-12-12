@@ -1,7 +1,7 @@
 {
   "name": "viewcraft",
   "productName": "ViewCraft",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "A simple VNC viewer for Windows",
   "main": "src/main/main.js",
   "author": "Daniel",
@@ -29,6 +29,7 @@
       "src/**/*",
       "package.json"
     ],
+    "npmRebuild": false,
     "win": {
       "target": [
         "nsis"
@@ -46,6 +47,7 @@
     }
   },
   "dependencies": {
-    "pako": "^2.2.0"
+    "pako": "^2.2.0",
+    "ssh2": "^1.17.0"
   }
 }

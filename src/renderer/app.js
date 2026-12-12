@@ -1,14 +1,21 @@
 'use strict';
 (function () {
   const $ = (id) => document.getElementById(id);
-  const S = { settings: {}, busy: false, scale: 'fit', fullscreen: false };
+  const S = {
+    settings: {},
+    sessions: [], // open Session objects, in tab order
+    active: null, // the Session in front, or null for the home tab
+    fullscreen: false,
+    saved: [],
+    loginQueue: [],
+    connecting: new Map(), // sid -> Session not yet in a tab
+    login: null,
+  };
 
-  function esc(s) {
-    return String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
-  }
+  const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 
   // ---------------------------------------------------------------------------
-  // Theme: light and dark follow Windows unless the person picks one.
+  // Theme
   // ---------------------------------------------------------------------------
   function applyTheme() {
     const t = S.settings.theme;
@@ -24,21 +31,109 @@
   }
 
   // ---------------------------------------------------------------------------
-  // Toasts
+  // Toasts, optionally with a button
   // ---------------------------------------------------------------------------
-  function toast(msg, kind = '') {
+  function toast(msg, kind = '', action) {
     const el = document.createElement('div');
     el.className = `toast ${kind}`;
     el.innerHTML = `${icon(kind === 'err' ? 'alert' : kind === 'ok' ? 'check' : 'info', 18)}<div class="msg">${esc(msg)}</div>`;
+    if (action) {
+      const b = document.createElement('button');
+      b.className = 'btn small';
+      b.textContent = action.label;
+      b.addEventListener('click', () => {
+        el.remove();
+        action.run();
+      });
+      el.appendChild(b);
+    }
     $('toasts').appendChild(el);
-    setTimeout(() => el.remove(), 5000);
+    setTimeout(() => el.remove(), action ? 9000 : 5000);
   }
 
+  const SECURITY_LABEL = {
+    none: 'No password', vnc: 'VNC password', ard: 'Mac login', plain: 'Not encrypted', ra2ne: 'Encrypted login',
+    tls: 'Encrypted', 'tls+vnc': 'Encrypted', 'tls+plain': 'Encrypted', ra2: 'Encrypted', anon: 'Encrypted', 'anon+vnc': 'Encrypted', 'anon+plain': 'Encrypted',
+  };
+
   // ---------------------------------------------------------------------------
-  // Connect
+  // Tabs: Home, then one per open computer
+  // ---------------------------------------------------------------------------
+  function renderTabs() {
+    const tabs = $('tabs');
+    tabs.innerHTML = '';
+    const home = document.createElement('button');
+    home.className = `tab home-tab ${S.active ? '' : 'on'}`;
+    home.title = 'Home';
+    home.innerHTML = icon('home', 16);
+    home.addEventListener('click', () => activate(null));
+    tabs.appendChild(home);
+    for (const s of S.sessions) {
+      const t = document.createElement('div');
+      t.className = `tab ${S.active === s ? 'on' : ''} ${s.reconnecting ? 'lost' : ''}`;
+      t.title = s.address;
+      t.innerHTML = `<span class="tab-dot"></span><span class="tab-name">${esc(s.title)}</span><button class="tab-x" title="Disconnect">${icon('close', 12)}</button>`;
+      t.addEventListener('click', (e) => (e.target.closest('.tab-x') ? closeSession(s) : activate(s)));
+      t.addEventListener('auxclick', (e) => e.button === 1 && closeSession(s));
+      tabs.appendChild(t);
+    }
+  }
+
+  function activate(s) {
+    if (S.active && S.active !== s) S.active.show(false);
+    S.active = s;
+    $('home').hidden = !!s;
+    $('viewers').hidden = !s;
+    $('sessionActions').hidden = !s;
+    document.body.classList.toggle('in-session', !!s);
+    if (s) {
+      s.show(true);
+      syncToolbar();
+    } else {
+      if (S.fullscreen) api.call('window:fullscreen', { on: false });
+      $('stats').textContent = '';
+      $('status').textContent = S.sessions.length ? `${S.sessions.length} open` : 'Ready';
+      loadSaved();
+      $('address').focus();
+    }
+    api.call('vnc:activate', { sid: s ? s.sid : null });
+    renderTabs();
+  }
+
+  function syncToolbar() {
+    const s = S.active;
+    if (!s || !s.info) return;
+    $('quality').value = s.info.quality || 'balanced';
+    $('btnViewOnly').innerHTML = icon(s.viewOnly ? 'eyeOff' : 'eye', 18);
+    $('btnViewOnly').classList.toggle('on', s.viewOnly);
+    $('btnViewOnly').title = s.viewOnly ? 'View only is on: click to control again' : 'View only (stop sending mouse and keyboard)';
+    $('btnScale').innerHTML = icon(s.scale === 'fit' ? 'actual' : 'fit', 18);
+    $('btnScale').title = s.scale === 'fit' ? 'Show at actual size' : 'Fit to window';
+    $('btnScreens').hidden = s.screens.length < 2;
+    $('btnRecord').innerHTML = icon(s.recording ? 'stop' : 'record', 18);
+    $('btnRecord').classList.toggle('rec', !!s.recording);
+    $('btnFiles').hidden = !s.info.ssh;
+    $('fsName').textContent = s.title;
+    showStats(s);
+  }
+
+  function showStats(s) {
+    if (S.active !== s || !s.info) return;
+    const parts = [`${s.info.width} × ${s.info.height}`, `${s.fps} fps`, s.kbps >= 1000 ? `${(s.kbps / 1000).toFixed(1)} Mb/s` : `${s.kbps} kb/s`];
+    if (s.rtt !== null && s.rtt !== undefined) parts.push(`${s.rtt} ms`);
+    $('stats').textContent = parts.join(' · ');
+    $('status').textContent = `${s.viewOnly ? 'Viewing' : 'Connected to'} ${s.info.host} · ${SECURITY_LABEL[s.info.security] || s.info.security}${s.info.ssh ? ' · via SSH' : ''}${s.recording ? ` · Recording ${fmtTime(Date.now() - s.recording.started)}` : ''}`;
+  }
+
+  const fmtTime = (ms) => {
+    const t = Math.floor(ms / 1000);
+    return `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`;
+  };
+
+  // ---------------------------------------------------------------------------
+  // Connecting
   // ---------------------------------------------------------------------------
   function setBusy(busy) {
-    S.busy = busy;
     $('btnConnect').disabled = busy;
     $('btnConnect').innerHTML = busy ? '<span class="spin"></span>Connecting' : `${icon('connect', 18)}Connect`;
   }
@@ -46,414 +141,159 @@
   function showResult(kind, html) {
     const el = $('result');
     el.className = `result ${kind}`;
-    el.innerHTML = `${icon(kind === 'ok' ? 'check' : kind === 'info' ? 'info' : 'alert', 18)}<div>${html}</div>`;
+    el.innerHTML = `${icon(kind === 'ok' ? 'check' : 'alert', 18)}<div>${html}</div>`;
     el.hidden = false;
   }
 
-  const SECURITY_LABEL = { none: 'No password', vnc: 'VNC password', ard: 'Mac login', tls: 'Encrypted', 'tls+vnc': 'Encrypted', 'tls+plain': 'Encrypted', plain: 'Not encrypted', ra2: 'Encrypted', ra2ne: 'Encrypted login', anon: 'Encrypted', 'anon+vnc': 'Encrypted', 'anon+plain': 'Encrypted' };
+  const hooks = {
+    isFullscreen: () => S.fullscreen,
+    onStats: (s) => showStats(s),
+    onCancelReconnect: (s) => closeSession(s),
+  };
 
-  async function connect(e, authError) {
-    if (e) e.preventDefault();
-    if (S.busy && !authError) return;
-    const address = $('address').value.trim();
-    if (!authError) $('loginUser').value = (S.saved.find((c) => c.address === address) || {}).username || '';
-    if (!address) {
-      $('address').focus();
-      return;
-    }
+  async function openComputer(address) {
+    address = String(address || '').trim();
+    if (!address) return $('address').focus();
+    const existing = S.sessions.find((x) => x.address === address);
+    if (existing) return activate(existing);
+    const s = new Session(address, hooks);
+    $('viewers').appendChild(s.el);
+    S.connecting.set(s.sid, s);
     setBusy(true);
     $('result').hidden = true;
     $('status').textContent = `Connecting to ${address}…`;
-    try {
-      const info = await api.call('vnc:connect', { address, authError });
-      showViewer(info);
-    } catch (err) {
-      if (err.code === 'AUTH_FAILED') return connect(null, err.message); // ask again, with the reason
-      if (err.code !== 'CANCELLED') showResult('err', esc(err.message));
-      $('status').textContent = 'Ready';
-      loadSaved();
-    } finally {
-      closeLogin();
-      setBusy(false);
-    }
-  }
-
-  // ---------------------------------------------------------------------------
-  // Login dialog
-  // ---------------------------------------------------------------------------
-  function openLogin(req) {
-    S.loginId = req.id;
-    const mac = req.kind === 'mac';
-    $('loginIcon').innerHTML = icon('lock', 18);
-    $('loginTitle').textContent = mac ? 'Log in to the Mac' : 'Log in';
-    $('loginSub').textContent = mac
-      ? `Use a user account on ${req.host}, the same name and password you log in to the Mac with.`
-      : req.needUsername
-        ? `${req.host} needs a username and password.`
-        : `${req.host} needs its VNC password.`;
-    $('loginError').textContent = req.error || '';
-    $('loginError').hidden = !req.error;
-    $('userField').hidden = !req.needUsername;
-    $('loginPass').value = '';
-    $('loginBackdrop').hidden = false;
-    (req.needUsername && !$('loginUser').value ? $('loginUser') : $('loginPass')).focus();
-  }
-
-  function closeLogin() {
-    $('loginBackdrop').hidden = true;
-    S.loginId = null;
-  }
-
-  async function answerLogin(cancel) {
-    if (!S.loginId) return;
-    const id = S.loginId;
-    closeLogin();
-    await api.call('vnc:credentials-reply', { id, cancel, username: $('loginUser').value, password: $('loginPass').value, remember: $('loginRemember').checked });
-    $('loginPass').value = '';
-  }
-
-  // ---------------------------------------------------------------------------
-  // Viewer
-  // ---------------------------------------------------------------------------
-  const canvas = () => $('screen');
-  let ctx = null;
-
-  function showViewer(info) {
-    S.session = info;
-    const c = canvas();
-    c.width = info.width;
-    c.height = info.height;
-    ctx = c.getContext('2d', { alpha: false });
-    ctx.fillStyle = '#000';
-    ctx.fillRect(0, 0, c.width, c.height);
-    c.style.cursor = 'default';
-    document.querySelector('.app').classList.add('connected');
-    $('home').hidden = true;
-    $('viewer').hidden = false;
-    $('sessionBar').hidden = false;
-    $('sessionActions').hidden = false;
-    $('sessionName').textContent = info.title;
-    $('fsName').textContent = info.title;
-    setScale(info.scale || 'fit', false);
-    $('sessionSecurity').textContent = SECURITY_LABEL[info.security] || info.security;
-    $('status').textContent = `Connected to ${info.host}, ${info.width} × ${info.height}`;
-    fit();
-    c.focus();
-  }
-
-  function showHome(reason) {
-    releaseKeys();
-    if (S.fullscreen) api.call('window:fullscreen', { on: false });
-    loadSaved();
-    S.session = null;
-    S.buttons = 0;
-    document.querySelector('.app').classList.remove('connected');
-    $('viewer').hidden = true;
-    $('home').hidden = false;
-    $('sessionBar').hidden = true;
-    $('sessionActions').hidden = true;
-    $('status').textContent = 'Ready';
-    if (reason) showResult('err', `<b>Disconnected.</b> ${esc(reason)}`);
-    $('address').focus();
-  }
-
-  // "fit" scales the remote screen to the window (down always, up only in full screen);
-  // "actual" shows it pixel for pixel with scroll bars.
-  function fit() {
-    if (!S.session) return;
-    const c = canvas();
-    const box = $('viewer');
-    const actual = S.scale === 'actual';
-    box.classList.toggle('actual', actual);
-    const pad = S.fullscreen ? 0 : 16;
-    const scale = actual ? 1 : Math.min(S.fullscreen ? Infinity : 1, (box.clientWidth - pad) / c.width, (box.clientHeight - pad) / c.height);
-    c.style.width = `${Math.floor(c.width * scale)}px`;
-    c.style.height = `${Math.floor(c.height * scale)}px`;
-  }
-
-  function setScale(mode, save = true) {
-    S.scale = mode;
-    $('btnScale').innerHTML = icon(mode === 'fit' ? 'actual' : 'fit', 18);
-    $('btnScale').title = mode === 'fit' ? 'Show at actual size' : 'Fit to window';
-    fit();
-    if (save && S.session && S.session.id) api.call('connections:update', { id: S.session.id, scale: mode }).catch(() => {});
-  }
-
-  function toggleFullscreen() {
-    api.call('window:fullscreen', { on: !S.fullscreen });
-  }
-
-  function onFullscreen(on) {
-    S.fullscreen = on;
-    document.querySelector('.app').classList.toggle('fullscreen', on);
-    $('fsBar').hidden = !on;
-    $('fsBar').classList.remove('show');
-    $('btnFullscreen').innerHTML = icon(on ? 'exitFullscreen' : 'fullscreen', 18);
-    setTimeout(fit, 50);
-  }
-
-  // In full screen, a bar slides down when the pointer touches the top edge.
-  function onFsHover(e) {
-    if (!S.fullscreen) return;
-    const bar = $('fsBar');
-    if (e.clientY <= 2) bar.classList.add('show');
-    else if (!bar.contains(e.target) && e.clientY > bar.offsetHeight + 30) bar.classList.remove('show');
-  }
-
-  // ---------------------------------------------------------------------------
-  // Saved computers
-  // ---------------------------------------------------------------------------
-  S.saved = [];
-
-  async function loadSaved() {
-    S.saved = await api.call('connections:list');
-    const grid = $('savedGrid');
-    grid.innerHTML = '';
-    for (const c of S.saved) {
-      const el = document.createElement('div');
-      el.className = 'pc';
-      el.title = `Connect to ${c.address}`;
-      el.innerHTML = `<span class="side-ic">${icon('monitor', 20, '', true)}</span>
-        <div class="meta"><div class="name">${esc(c.name || c.address)}</div>
-        <div class="addr">${c.hasPassword ? icon('lock', 12) : ''}${esc(c.address)}</div></div>
-        <button class="icon-btn edit" title="Edit">${icon('edit', 15)}</button>`;
-      el.addEventListener('click', (e) => {
-        if (e.target.closest('.edit')) return openEdit(c);
-        $('address').value = c.address;
-        connect();
-      });
-      grid.appendChild(el);
-    }
-    $('saved').hidden = S.saved.length === 0;
-  }
-
-  function openEdit(c) {
-    S.editing = c;
-    $('editIcon').innerHTML = icon('edit', 18);
-    $('editName').value = c.name || '';
-    $('editAddress').value = c.address;
-    $('editUser').value = c.username || '';
-    $('editUserField').hidden = !c.username;
-    $('editForget').checked = false;
-    $('editForgetRow').hidden = !c.hasPassword;
-    $('editBackdrop').hidden = false;
-    $('editName').focus();
-  }
-
-  function closeEdit() {
-    $('editBackdrop').hidden = true;
-    S.editing = null;
-  }
-
-  async function saveEdit(e) {
-    e.preventDefault();
-    if (!S.editing) return;
-    const address = $('editAddress').value.trim();
-    if (!address) return $('editAddress').focus();
-    await api.call('connections:update', { id: S.editing.id, name: $('editName').value, address, username: $('editUser').value, forgetPassword: $('editForget').checked });
-    closeEdit();
-    loadSaved();
-  }
-
-  async function removeEdit() {
-    if (!S.editing) return;
-    await api.call('connections:remove', { id: S.editing.id });
-    toast(`Removed ${S.editing.name || S.editing.address}.`);
-    closeEdit();
-    loadSaved();
-  }
-
-  // Updates are applied strictly in order; JPEG rectangles decode asynchronously, so they queue.
-  S.queue = Promise.resolve();
-  function applyOps(ops) {
-    S.queue = S.queue.then(() => drawOps(ops)).catch((e) => console.error(e));
-  }
-
-  async function drawOps(ops) {
-    if (!ctx) return;
-    for (const op of ops) {
-      if (op.t === 'img') {
-        const data = new Uint8ClampedArray(op.data.buffer, op.data.byteOffset, op.data.byteLength);
-        ctx.putImageData(new ImageData(data, op.w, op.h), op.x, op.y);
-      } else if (op.t === 'jpeg') {
-        const bmp = await createImageBitmap(new Blob([op.data], { type: 'image/jpeg' }));
-        ctx.drawImage(bmp, op.x, op.y, op.w, op.h);
-        bmp.close();
-      } else if (op.t === 'copy') {
-        ctx.drawImage(canvas(), op.sx, op.sy, op.w, op.h, op.x, op.y, op.w, op.h);
-      } else if (op.t === 'resize') {
-        const c = canvas();
-        c.width = op.w;
-        c.height = op.h;
-        S.session.width = op.w;
-        S.session.height = op.h;
-        $('status').textContent = `Connected to ${S.session.host}, ${op.w} × ${op.h}`;
-        fit();
+    let authError;
+    for (;;) {
+      try {
+        await s.connect(authError);
+        break;
+      } catch (err) {
+        if (err.code === 'AUTH_FAILED') {
+          authError = err.message; // ask again, with the reason
+          continue;
+        }
+        S.connecting.delete(s.sid);
+        s.destroy();
+        setBusy(false);
+        $('status').textContent = 'Ready';
+        if (err.code !== 'CANCELLED') {
+          showResult('err', esc(err.message));
+          const saved = S.saved.find((c) => c.address === address);
+          if (saved && saved.mac && /reach|answer|refused/i.test(err.message)) {
+            toast(`${saved.name || address} may be asleep.`, '', { label: 'Wake it up', run: () => wake(saved) });
+          }
+        }
+        return;
       }
     }
+    setBusy(false);
+    S.connecting.delete(s.sid);
+    S.sessions.push(s);
+    s.thumbTimer = setInterval(() => saveThumb(s), 60000);
+    setTimeout(() => saveThumb(s), 3000);
+    activate(s);
   }
 
-  function setCursor(cur) {
-    const c = canvas();
-    if (!cur.w || !cur.h) {
-      c.style.cursor = 'default';
-      return;
-    }
-    const tmp = document.createElement('canvas');
-    tmp.width = cur.w;
-    tmp.height = cur.h;
-    const data = new Uint8ClampedArray(cur.data.buffer, cur.data.byteOffset, cur.data.byteLength);
-    tmp.getContext('2d').putImageData(new ImageData(data, cur.w, cur.h), 0, 0);
-    c.style.cursor = `url(${tmp.toDataURL()}) ${cur.hotX} ${cur.hotY}, default`;
-  }
-
-  // ---------------------------------------------------------------------------
-  // Mouse and keyboard
-  // ---------------------------------------------------------------------------
-  S.buttons = 0;
-  S.keysDown = new Map(); // event.code -> keysym that was sent
-
-  function remotePos(e) {
-    const c = canvas();
-    const r = c.getBoundingClientRect();
-    return { x: ((e.clientX - r.left) * c.width) / r.width, y: ((e.clientY - r.top) * c.height) / r.height };
-  }
-
-  // Browser buttons: 1 left, 2 right, 4 middle. VNC: 1 left, 2 middle, 4 right.
-  function vncMask(buttons) {
-    return (buttons & 1) | ((buttons & 4) >> 1) | ((buttons & 2) << 1);
-  }
-
-  function onPointer(e) {
-    if (!S.session || S.reconnecting) return;
-    e.preventDefault();
-    if (e.type === 'pointerdown') {
-      canvas().focus();
-      canvas().setPointerCapture(e.pointerId);
-    }
-    S.buttons = vncMask(e.buttons);
-    const p = remotePos(e);
-    api.pointer(S.buttons, p.x, p.y);
-  }
-
-  // Each wheel notch is a press and release of buttons 4/5 (up/down) or 6/7 (left/right).
-  S.wheelX = 0;
-  S.wheelY = 0;
-  function onWheel(e) {
-    if (!S.session) return;
-    e.preventDefault();
-    const unit = e.deltaMode === 1 ? 1 : 50;
-    S.wheelY += e.deltaY / unit;
-    S.wheelX += e.deltaX / unit;
-    const p = remotePos(e);
-    const click = (bit) => {
-      api.pointer(S.buttons | bit, p.x, p.y);
-      api.pointer(S.buttons, p.x, p.y);
-    };
-    while (Math.abs(S.wheelY) >= 1) {
-      click(S.wheelY < 0 ? 8 : 16);
-      S.wheelY -= Math.sign(S.wheelY);
-    }
-    while (Math.abs(S.wheelX) >= 1) {
-      click(S.wheelX < 0 ? 32 : 64);
-      S.wheelX -= Math.sign(S.wheelX);
+  async function closeSession(s, reason) {
+    if (s.recording) await stopRecording(s);
+    saveThumb(s);
+    await api.call('vnc:disconnect', { sid: s.sid });
+    const i = S.sessions.indexOf(s);
+    if (i >= 0) S.sessions.splice(i, 1);
+    s.destroy();
+    if (S.active === s) activate(S.sessions[Math.min(i, S.sessions.length - 1)] || null);
+    else renderTabs();
+    if (reason) {
+      if (!S.active) showResult('err', `<b>Disconnected from ${esc(s.title)}.</b> ${esc(reason)}`);
+      else toast(`Disconnected from ${s.title}. ${reason}`, 'err');
     }
   }
 
-  function onKey(e) {
-    if (!S.session || S.reconnecting || !$('loginBackdrop').hidden || !$('confirmBackdrop').hidden) return;
-    const down = e.type === 'keydown';
-    e.preventDefault();
-    // Ctrl+Alt+Enter is ViewCraft's own shortcut for full screen, so it isn't sent on.
-    if (down && e.key === 'Enter' && e.ctrlKey && e.altKey) {
-      releaseKeys();
-      toggleFullscreen();
-      return;
-    }
-    if (down) {
-      const sym = keysymFor(e);
-      if (!sym) return;
-      S.keysDown.set(e.code || e.key, sym);
-      api.key(true, sym);
-    } else {
-      const id = e.code || e.key;
-      const sym = S.keysDown.get(id) || keysymFor(e);
-      S.keysDown.delete(id);
-      if (sym) api.key(false, sym);
-    }
+  function saveThumb(s) {
+    if (!s.info || !s.info.id) return;
+    const dataUrl = s.thumbnail();
+    if (dataUrl) api.call('thumbs:save', { id: s.info.id, dataUrl }).catch(() => {});
   }
 
-  // Keys held when the window loses focus would otherwise stay down on the remote computer.
-  function releaseKeys() {
-    for (const sym of S.keysDown.values()) api.key(false, sym);
-    S.keysDown.clear();
-  }
-
-  function sendCtrlAltDel() {
-    const seq = [KEYSYM.CONTROL_L, KEYSYM.ALT_L, KEYSYM.DELETE];
-    seq.forEach((k) => api.key(true, k));
-    seq.reverse().forEach((k) => api.key(false, k));
-    canvas().focus();
-  }
-
-  async function disconnect() {
-    S.reconnecting = null;
-    $('lost').hidden = true;
-    await api.call('vnc:disconnect');
-    showHome();
-  }
-
-  // ---------------------------------------------------------------------------
-  // Reconnect: when the connection drops, keep the last picture up and try again
-  // a few times (after 1, 2, 4, 8 and 15 seconds) before going back home.
-  // ---------------------------------------------------------------------------
+  // When a connection drops, keep the last picture up and retry after 1, 2, 4, 8 and 15 seconds.
   const RETRY_DELAYS = [1000, 2000, 4000, 8000, 15000];
-
-  async function onClosed({ reason }) {
-    const session = S.session;
-    if (!session) return;
-    releaseKeys();
-    const attempt = { address: session.address };
-    S.reconnecting = attempt;
-    $('lost').hidden = false;
+  async function onClosed({ sid, reason }) {
+    const s = S.sessions.find((x) => x.sid === sid);
+    if (!s) return;
+    s.releaseKeys();
+    const attempt = {};
+    s.reconnecting = attempt;
+    renderTabs();
     let lastError = reason || 'The remote computer closed the connection.';
     for (let i = 0; i < RETRY_DELAYS.length; i++) {
-      $('lostText').textContent = `Reconnecting (try ${i + 1} of ${RETRY_DELAYS.length})…`;
-      $('status').textContent = lastError;
+      s.showLost(`Reconnecting (try ${i + 1} of ${RETRY_DELAYS.length})…`);
       await new Promise((r) => setTimeout(r, RETRY_DELAYS[i]));
-      if (S.reconnecting !== attempt) return; // cancelled
+      if (s.reconnecting !== attempt) return;
       try {
-        const info = await api.call('vnc:connect', { address: attempt.address, reconnect: true });
-        if (S.reconnecting !== attempt) {
-          api.call('vnc:disconnect');
-          return;
+        await s.connect();
+        if (s.reconnecting !== attempt) return api.call('vnc:disconnect', { sid: s.sid });
+        s.reconnecting = null;
+        s.showLost(null);
+        renderTabs();
+        if (S.active === s) {
+          api.call('vnc:activate', { sid: s.sid });
+          syncToolbar();
         }
-        S.reconnecting = null;
-        $('lost').hidden = true;
-        showViewer(info);
-        toast('Reconnected.', 'ok');
+        toast(`Reconnected to ${s.title}.`, 'ok');
         return;
       } catch (err) {
         lastError = err.message;
         if (err.code === 'AUTH_FAILED' || err.code === 'CANCELLED') break;
       }
     }
-    if (S.reconnecting !== attempt) return;
-    S.reconnecting = null;
-    $('lost').hidden = true;
-    showHome(lastError);
-  }
-
-  function cancelReconnect() {
-    S.reconnecting = null;
-    $('lost').hidden = true;
-    api.call('vnc:disconnect');
-    showHome();
+    if (s.reconnecting !== attempt) return;
+    s.reconnecting = null;
+    closeSession(s, lastError);
   }
 
   // ---------------------------------------------------------------------------
-  // Yes/no questions from the connection (for example a changed certificate)
+  // Login and yes/no dialogs (several connections can ask at once, so they queue)
   // ---------------------------------------------------------------------------
+  function queueLogin(req) {
+    S.loginQueue.push(req);
+    if (!S.login) nextLogin();
+  }
+
+  function nextLogin() {
+    const req = S.loginQueue.shift();
+    S.login = req || null;
+    if (!req) return ($('loginBackdrop').hidden = true);
+    const mac = req.kind === 'mac';
+    const ssh = req.kind === 'ssh';
+    $('loginIcon').innerHTML = icon('lock', 18);
+    $('loginTitle').textContent = ssh ? 'SSH login' : mac ? 'Log in to the Mac' : 'Log in';
+    $('loginSub').textContent = ssh
+      ? `Log in to ${req.host} over SSH to open the tunnel.`
+      : mac
+        ? `Use a user account on ${req.host}, the same name and password you log in to the Mac with.`
+        : req.needUsername
+          ? `${req.host} needs a username and password.`
+          : `${req.host} needs its VNC password.`;
+    $('loginError').textContent = req.error || '';
+    $('loginError').hidden = !req.error;
+    $('userField').hidden = !req.needUsername;
+    $('loginRememberRow').hidden = ssh;
+    const saved = S.saved.find((c) => c.address && req.host && c.address.startsWith(req.host));
+    if (req.needUsername && !$('loginUser').value && saved) $('loginUser').value = (ssh ? saved.ssh && saved.ssh.username : saved.username) || '';
+    if (ssh && req.username) $('loginUser').value = req.username;
+    $('loginPass').value = '';
+    $('loginBackdrop').hidden = false;
+    (req.needUsername && !$('loginUser').value ? $('loginUser') : $('loginPass')).focus();
+  }
+
+  async function answerLogin(cancel) {
+    const req = S.login;
+    if (!req) return;
+    await api.call('vnc:credentials-reply', { id: req.id, cancel, username: $('loginUser').value, password: $('loginPass').value, remember: $('loginRemember').checked });
+    $('loginPass').value = '';
+    nextLogin();
+  }
+
   function openConfirm(req) {
     S.confirmId = req.id;
     $('confirmIcon').innerHTML = icon('alert', 18);
@@ -475,6 +315,360 @@
   }
 
   // ---------------------------------------------------------------------------
+  // Home: saved computers, with a picture of each screen from last time
+  // ---------------------------------------------------------------------------
+  async function loadSaved() {
+    S.saved = await api.call('connections:list');
+    const grid = $('savedGrid');
+    grid.innerHTML = '';
+    for (const c of S.saved) {
+      const open = S.sessions.some((s) => s.address === c.address);
+      const el = document.createElement('div');
+      el.className = 'pc';
+      el.title = `Connect to ${c.address}`;
+      el.innerHTML = `<div class="thumb">${c.thumb ? `<img src="${c.thumb}" alt="" />` : icon('monitor', 34, '', true)}${open ? '<span class="pill live">Open</span>' : ''}</div>
+        <div class="pc-foot"><div class="meta"><div class="name">${esc(c.name || c.address)}</div>
+        <div class="addr">${c.hasPassword ? icon('lock', 12) : ''}${c.ssh ? `<span class="tag">SSH</span>` : ''}${esc(c.address)}</div></div>
+        <button class="icon-btn more" title="More">${icon('more', 16)}</button></div>`;
+      el.addEventListener('click', (e) => {
+        if (e.target.closest('.more')) return cardMenu(e.target.closest('.more'), c);
+        openComputer(c.address);
+      });
+      el.addEventListener('contextmenu', (e) => {
+        e.preventDefault();
+        cardMenu({ getBoundingClientRect: () => ({ left: e.clientX, bottom: e.clientY }) }, c);
+      });
+      grid.appendChild(el);
+    }
+    $('emptySaved').hidden = S.saved.length > 0;
+  }
+
+  function cardMenu(anchor, c) {
+    showMenu(anchor, [
+      { label: 'Connect', icon: 'connect', action: () => openComputer(c.address) },
+      { label: 'Edit', icon: 'edit', action: () => openEdit(c) },
+      c.mac ? { label: 'Wake up', icon: 'power', action: () => wake(c) } : null,
+      '-',
+      { label: 'Remove', icon: 'trash', danger: true, action: () => removeComputer(c) },
+    ]);
+  }
+
+  async function wake(c) {
+    try {
+      await api.call('wol:wake', { mac: c.mac, address: c.address });
+      toast(`Sent a wake-up signal to ${c.name || c.address}. It can take a minute to start.`, 'ok');
+    } catch (err) {
+      toast(err.message, 'err');
+    }
+  }
+
+  async function removeComputer(c) {
+    await api.call('connections:remove', { id: c.id });
+    toast(`Removed ${c.name || c.address}.`);
+    loadSaved();
+  }
+
+  function openEdit(c) {
+    S.editing = c;
+    $('editIcon').innerHTML = icon('edit', 18);
+    $('editName').value = c.name || '';
+    $('editAddress').value = c.address;
+    $('editUser').value = c.username || '';
+    $('editUserField').hidden = !c.username;
+    $('editMac').value = c.mac || '';
+    $('editSsh').checked = !!c.ssh;
+    $('sshFields').hidden = !c.ssh;
+    $('editSshHost').value = c.ssh && (c.ssh.host !== hostOf(c.address) || c.ssh.port !== 22) ? `${c.ssh.host}${c.ssh.port !== 22 ? `:${c.ssh.port}` : ''}` : '';
+    $('editSshUser').value = (c.ssh && c.ssh.username) || '';
+    $('editForget').checked = false;
+    $('editForgetRow').hidden = !c.hasPassword;
+    $('editBackdrop').hidden = false;
+    $('editName').focus();
+  }
+
+  const hostOf = (address) => {
+    const m = String(address).match(/^\[([^\]]+)\]/);
+    if (m) return m[1];
+    return String(address).replace(/:+\d+$/, '');
+  };
+
+  function closeEdit() {
+    $('editBackdrop').hidden = true;
+    S.editing = null;
+  }
+
+  async function saveEdit(e) {
+    e.preventDefault();
+    if (!S.editing) return;
+    const address = $('editAddress').value.trim();
+    if (!address) return $('editAddress').focus();
+    const mac = $('editMac').value.trim();
+    if (mac && !/^([0-9a-f]{2}[:-]){5}[0-9a-f]{2}$/i.test(mac)) {
+      toast('That MAC address doesn\'t look right. It should be six pairs, like b8:27:eb:12:34:56.', 'err');
+      return $('editMac').focus();
+    }
+    const ssh = $('editSsh').checked ? { host: $('editSshHost').value.trim() || hostOf(address), username: $('editSshUser').value.trim() } : null;
+    if (ssh && !ssh.username) {
+      toast('Type the SSH username.', 'err');
+      return $('editSshUser').focus();
+    }
+    await api.call('connections:update', { id: S.editing.id, name: $('editName').value, address, username: $('editUser').value, mac, ssh, forgetPassword: $('editForget').checked });
+    closeEdit();
+    loadSaved();
+  }
+
+  async function importFiles() {
+    try {
+      const r = await api.call('import:vnc');
+      if (!r) return;
+      toast(r.added ? `Imported ${r.added} computer${r.added === 1 ? '' : 's'}${r.skipped ? ` (${r.skipped} already saved)` : ''}.` : 'No new computers found in those files.', r.added ? 'ok' : '');
+      loadSaved();
+    } catch (err) {
+      toast(err.message, 'err');
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Toolbar actions for the computer in front
+  // ---------------------------------------------------------------------------
+  function setScale(mode) {
+    const s = S.active;
+    if (!s) return;
+    s.scale = mode;
+    s.fit();
+    syncToolbar();
+    api.call('connections:update', { id: s.info.id, scale: mode }).catch(() => {});
+  }
+
+  function toggleViewOnly() {
+    const s = S.active;
+    if (!s) return;
+    s.setViewOnly(!s.viewOnly);
+    s.info.viewOnly = s.viewOnly;
+    syncToolbar();
+    api.call('connections:update', { id: s.info.id, viewOnly: s.viewOnly }).catch(() => {});
+    toast(s.viewOnly ? 'View only: your mouse and keyboard aren\'t sent.' : 'You\'re in control again.');
+  }
+
+  function setQuality(preset) {
+    const s = S.active;
+    if (!s) return;
+    s.info.quality = preset;
+    api.call('vnc:quality', { sid: s.sid, preset });
+  }
+
+  function screensMenu(anchor) {
+    const s = S.active;
+    if (!s) return;
+    showMenu(anchor, [
+      { label: 'All monitors', checked: s.screen === 'all', action: () => setScreen('all') },
+      ...s.screens.map((sc, i) => ({ label: `Monitor ${i + 1} (${sc.w} × ${sc.h})`, checked: s.screen === i, action: () => setScreen(i) })),
+    ]);
+  }
+
+  function setScreen(v) {
+    const s = S.active;
+    s.screen = v;
+    s.fit();
+    api.call('connections:update', { id: s.info.id, screen: String(v) }).catch(() => {});
+  }
+
+  function toggleFullscreen() {
+    if (!S.active && !S.fullscreen) return;
+    api.call('window:fullscreen', { on: !S.fullscreen });
+  }
+
+  function onFullscreen(on) {
+    S.fullscreen = on;
+    $('app').classList.toggle('fullscreen', on);
+    $('fsBar').hidden = !on;
+    $('fsBar').classList.remove('show');
+    $('btnFullscreen').innerHTML = icon(on ? 'exitFullscreen' : 'fullscreen', 18);
+    setTimeout(() => S.active && S.active.fit(), 50);
+  }
+
+  function onFsHover(e) {
+    if (!S.fullscreen) return;
+    const bar = $('fsBar');
+    if (e.clientY <= 2) bar.classList.add('show');
+    else if (!bar.contains(e.target) && !document.querySelector('.menu') && e.clientY > bar.offsetHeight + 30) bar.classList.remove('show');
+  }
+
+  async function screenshot() {
+    const s = S.active;
+    if (!s) return;
+    const blob = await s.pngBlob();
+    const file = await api.call('files:save', { kind: 'screenshot', name: s.title, ext: 'png', data: new Uint8Array(await blob.arrayBuffer()) });
+    toast('Screenshot saved.', 'ok', { label: 'Show', run: () => api.call('files:show', { file }) });
+  }
+
+  async function toggleRecording() {
+    const s = S.active;
+    if (!s) return;
+    if (s.recording) return stopRecording(s);
+    s.startRecording();
+    syncToolbar();
+    toast('Recording. Click the stop button to finish.');
+  }
+
+  async function stopRecording(s) {
+    const blob = await s.stopRecording();
+    if (S.active === s) syncToolbar();
+    if (!blob) return;
+    const file = await api.call('files:save', { kind: 'recording', name: s.title, ext: 'webm', data: new Uint8Array(await blob.arrayBuffer()) });
+    toast('Recording saved.', 'ok', { label: 'Show', run: () => api.call('files:show', { file }) });
+  }
+
+  // ---------------------------------------------------------------------------
+  // Keys: built-in combinations plus your own
+  // ---------------------------------------------------------------------------
+  const K = {
+    ctrl: 0xffe3, alt: 0xffe9, shift: 0xffe1, win: 0xffeb, del: 0xffff, esc: 0xff1b, tab: 0xff09, f4: 0xffc1,
+    space: 0x20, print: 0xff61, d: 0x64, l: 0x6c, q: 0x71, r: 0x72, e: 0x65,
+  };
+  const BUILTIN = [
+    { header: 'Windows and Linux' },
+    { label: 'Ctrl+Alt+Del', keys: [K.ctrl, K.alt, K.del] },
+    { label: 'Ctrl+Shift+Esc (Task Manager)', keys: [K.ctrl, K.shift, K.esc] },
+    { label: 'Windows key', keys: [K.win] },
+    { label: 'Win+D (desktop)', keys: [K.win, K.d] },
+    { label: 'Win+L (lock)', keys: [K.win, K.l] },
+    { label: 'Win+R (run)', keys: [K.win, K.r] },
+    { label: 'Alt+Tab', keys: [K.alt, K.tab] },
+    { label: 'Alt+F4', keys: [K.alt, K.f4] },
+    { label: 'Print Screen', keys: [K.print] },
+    { header: 'Mac' },
+    { label: 'Cmd+Tab', keys: [K.win, K.tab] },
+    { label: 'Cmd+Space (Spotlight)', keys: [K.win, K.space] },
+    { label: 'Cmd+Q', keys: [K.win, K.q] },
+    { label: 'Cmd+Option+Esc (Force Quit)', keys: [K.win, K.alt, K.esc] },
+  ];
+
+  function keysMenu(anchor) {
+    const s = S.active;
+    if (!s) return;
+    const custom = S.settings.shortcuts || [];
+    showMenu(anchor, [
+      ...BUILTIN.map((b) => (b.header ? b : { label: b.label, icon: 'keyboard', action: () => s.sendCombo(b.keys) })),
+      custom.length ? { header: 'Your shortcuts' } : null,
+      ...custom.map((c, i) => ({ label: c.label, icon: 'star', action: () => s.sendCombo(c.keys), remove: () => removeShortcut(i) })),
+      '-',
+      { label: 'Add a shortcut…', icon: 'add', action: openShortcutDialog },
+    ]);
+  }
+
+  function openShortcutDialog() {
+    S.recording = { keys: [], names: [] };
+    $('shortcutIcon').innerHTML = icon('keyboard', 18);
+    $('shortcutKeys').textContent = 'Press keys…';
+    $('shortcutName').value = '';
+    $('shortcutBackdrop').hidden = false;
+    $('shortcutKeys').focus();
+  }
+
+  function recordShortcutKey(e) {
+    if (e.key === 'Tab' && !S.recording.keys.length) return; // let Tab move focus
+    e.preventDefault();
+    if (e.repeat) return;
+    const sym = keysymFor(e);
+    if (!sym || S.recording.keys.includes(sym)) return;
+    if (S.recording.done) S.recording = { keys: [], names: [] };
+    S.recording.keys.push(sym);
+    S.recording.names.push(e.key === ' ' ? 'Space' : e.key === 'Meta' ? 'Win' : e.key === 'Control' ? 'Ctrl' : e.key.length === 1 ? e.key.toUpperCase() : e.key);
+    $('shortcutKeys').textContent = S.recording.names.join('+');
+    if (!$('shortcutName').dataset.touched) $('shortcutName').value = S.recording.names.join('+');
+  }
+
+  async function saveShortcut(e) {
+    e.preventDefault();
+    if (!S.recording || !S.recording.keys.length) return $('shortcutKeys').focus();
+    const list = [...(S.settings.shortcuts || []), { label: $('shortcutName').value.trim() || S.recording.names.join('+'), keys: S.recording.keys }];
+    S.settings = await api.call('settings:set', { shortcuts: list });
+    $('shortcutBackdrop').hidden = true;
+    S.recording = null;
+    toast('Shortcut added to the keys menu.', 'ok');
+  }
+
+  async function removeShortcut(i) {
+    const list = (S.settings.shortcuts || []).filter((_, k) => k !== i);
+    S.settings = await api.call('settings:set', { shortcuts: list });
+  }
+
+  // ---------------------------------------------------------------------------
+  // Files over SFTP (for computers set to connect through SSH)
+  // ---------------------------------------------------------------------------
+  async function openFiles(path) {
+    const s = S.active;
+    if (!s) return;
+    S.filesFor = s;
+    $('filesIcon').innerHTML = icon('folder', 18);
+    $('filesTitle').textContent = `Files on ${s.title}`;
+    $('filesBackdrop').hidden = false;
+    try {
+      const r = await api.call('files:list', { sid: s.sid, path });
+      S.filesPath = r.path;
+      $('filesPath').textContent = r.path;
+      const rows = r.entries
+        .map((f, i) => `<tr class="clickable" data-i="${i}"><td>${icon(f.dir ? 'folder' : 'file', 16)}</td><td>${esc(f.name)}</td><td class="num">${f.dir ? '' : fmtSize(f.size)}</td><td class="num">${new Date(f.mtime * 1000).toLocaleString()}</td></tr>`)
+        .join('');
+      $('filesList').innerHTML = `<table><thead><tr><th></th><th>Name</th><th class="num">Size</th><th class="num">Modified</th></tr></thead><tbody>${rows}</tbody></table>`;
+      $('filesList').querySelectorAll('tr[data-i]').forEach((tr) =>
+        tr.addEventListener('dblclick', async () => {
+          const f = r.entries[Number(tr.dataset.i)];
+          if (f.dir) return openFiles(`${r.path.replace(/\/$/, '')}/${f.name}`);
+          const file = await api.call('files:download', { sid: s.sid, path: `${r.path.replace(/\/$/, '')}/${f.name}` });
+          if (file) toast(`Downloaded ${f.name}.`, 'ok', { label: 'Show', run: () => api.call('files:show', { file }) });
+        })
+      );
+    } catch (err) {
+      $('filesList').innerHTML = `<p class="hint pad">${esc(err.message)}</p>`;
+    }
+  }
+
+  const fmtSize = (n) => (n < 1024 ? `${n} B` : n < 1048576 ? `${(n / 1024).toFixed(1)} KB` : n < 1073741824 ? `${(n / 1048576).toFixed(1)} MB` : `${(n / 1073741824).toFixed(1)} GB`);
+
+  async function uploadPaths(s, paths, dir) {
+    if (!paths.length) return;
+    toast(`Uploading ${paths.length} file${paths.length === 1 ? '' : 's'}…`);
+    try {
+      const r = await api.call('files:upload', { sid: s.sid, paths, dir });
+      toast(`Uploaded to ${r.dir}.`, 'ok');
+      if (!$('filesBackdrop').hidden) openFiles(r.dir);
+    } catch (err) {
+      toast(err.message, 'err');
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Keyboard routing
+  // ---------------------------------------------------------------------------
+  function dialogOpen() {
+    return ['loginBackdrop', 'confirmBackdrop', 'editBackdrop', 'shortcutBackdrop', 'filesBackdrop'].some((id) => !$(id).hidden) || !!document.querySelector('.menu');
+  }
+
+  function onKey(e) {
+    if (!$('shortcutBackdrop').hidden && document.activeElement === $('shortcutKeys')) {
+      if (e.type === 'keydown') recordShortcutKey(e);
+      else S.recording.done = true;
+      return;
+    }
+    const s = S.active;
+    if (!s || dialogOpen()) return;
+    e.preventDefault();
+    const down = e.type === 'keydown';
+    // ViewCraft's own shortcuts aren't sent on: Ctrl+Alt+Enter (full screen),
+    // Ctrl+Alt+PageUp/PageDown (switch tabs).
+    if (down && e.ctrlKey && e.altKey && ['Enter', 'PageUp', 'PageDown'].includes(e.key)) {
+      s.releaseKeys();
+      if (e.key === 'Enter') return toggleFullscreen();
+      const all = [null, ...S.sessions];
+      const i = all.indexOf(s);
+      return activate(all[(i + (e.key === 'PageDown' ? 1 : all.length - 1)) % all.length]);
+    }
+    s.key(e);
+  }
+
+  // ---------------------------------------------------------------------------
   // Start
   // ---------------------------------------------------------------------------
   async function init() {
@@ -487,16 +681,49 @@
     $('homeTile').innerHTML = icon('monitor', 34, '', true);
     $('version').textContent = `v${info.version}`;
     $('address').value = S.settings.lastHost || '';
-    loadSaved();
     $('address').select();
+    $('btnImport').innerHTML = `${icon('import', 14)}Import`;
+    $('btnDisconnect').innerHTML = `${icon('close', 14)}Disconnect`;
+    $('btnFullscreen').innerHTML = icon('fullscreen', 18);
+    $('btnKeys').innerHTML = icon('keyboard', 18);
+    $('btnShot').innerHTML = icon('camera', 18);
+    $('btnScreens').innerHTML = icon('screens', 18);
+    $('btnFiles').innerHTML = icon('folder', 18);
+    $('fsExit').innerHTML = `${icon('exitFullscreen', 14)}Exit full screen`;
+    $('filesClose').innerHTML = icon('close', 16);
+    $('filesUp').innerHTML = icon('up', 16);
+    $('filesUpload').innerHTML = `${icon('upload', 14)}Upload`;
     setBusy(false);
+    renderTabs();
+    loadSaved();
 
     $('btnTheme').addEventListener('click', toggleTheme);
-    $('connectForm').addEventListener('submit', (e) => connect(e));
-    $('btnCad').innerHTML = 'Ctrl+Alt+Del';
-    $('btnDisconnect').innerHTML = `${icon('close', 14)}Disconnect`;
-    $('btnCad').addEventListener('click', sendCtrlAltDel);
-    $('btnDisconnect').addEventListener('click', disconnect);
+    $('connectForm').addEventListener('submit', (e) => {
+      e.preventDefault();
+      openComputer($('address').value);
+    });
+    $('btnImport').addEventListener('click', importFiles);
+    $('btnDisconnect').addEventListener('click', () => S.active && closeSession(S.active));
+    $('fsDisconnect').addEventListener('click', () => S.active && closeSession(S.active));
+    $('btnScale').addEventListener('click', () => S.active && setScale(S.active.scale === 'fit' ? 'actual' : 'fit'));
+    $('btnViewOnly').addEventListener('click', toggleViewOnly);
+    $('quality').addEventListener('change', (e) => setQuality(e.target.value));
+    $('btnScreens').addEventListener('click', (e) => screensMenu(e.currentTarget));
+    $('btnKeys').addEventListener('click', (e) => keysMenu(e.currentTarget));
+    $('fsKeys').addEventListener('click', (e) => keysMenu(e.currentTarget));
+    $('btnShot').addEventListener('click', screenshot);
+    $('btnRecord').addEventListener('click', toggleRecording);
+    $('btnFullscreen').addEventListener('click', toggleFullscreen);
+    $('fsExit').addEventListener('click', toggleFullscreen);
+    $('btnFiles').addEventListener('click', () => openFiles());
+    $('filesClose').addEventListener('click', () => ($('filesBackdrop').hidden = true));
+    $('filesUp').addEventListener('click', () => S.filesPath && openFiles(S.filesPath.replace(/\/[^/]+\/?$/, '') || '/'));
+    $('filesUpload').addEventListener('click', async () => {
+      const paths = await api.call('files:pick');
+      if (paths && S.filesFor) uploadPaths(S.filesFor, paths, S.filesPath);
+    });
+    $('filesBackdrop').addEventListener('keydown', (e) => e.key === 'Escape' && ($('filesBackdrop').hidden = true));
+    window.addEventListener('pointermove', onFsHover);
 
     $('loginForm').addEventListener('submit', (e) => {
       e.preventDefault();
@@ -504,40 +731,64 @@
     });
     $('loginCancel').addEventListener('click', () => answerLogin(true));
     $('loginBackdrop').addEventListener('keydown', (e) => e.key === 'Escape' && answerLogin(true));
-
-    $('btnScale').addEventListener('click', () => setScale(S.scale === 'fit' ? 'actual' : 'fit'));
-    $('btnFullscreen').innerHTML = icon('fullscreen', 18);
-    $('btnFullscreen').addEventListener('click', toggleFullscreen);
-    $('fsExit').innerHTML = `${icon('exitFullscreen', 14)}Exit full screen`;
-    $('fsExit').addEventListener('click', toggleFullscreen);
-    $('fsCad').addEventListener('click', sendCtrlAltDel);
-    $('fsDisconnect').addEventListener('click', disconnect);
-    window.addEventListener('pointermove', onFsHover);
-    api.onFullscreen(onFullscreen);
-
-    $('editForm').addEventListener('submit', saveEdit);
-    $('editCancel').addEventListener('click', closeEdit);
-    $('editRemove').addEventListener('click', removeEdit);
-    $('editBackdrop').addEventListener('keydown', (e) => e.key === 'Escape' && closeEdit());
-
-    const c = canvas();
-    for (const t of ['pointerdown', 'pointerup', 'pointermove']) c.addEventListener(t, onPointer);
-    c.addEventListener('wheel', onWheel, { passive: false });
-    c.addEventListener('contextmenu', (e) => e.preventDefault());
-    window.addEventListener('keydown', onKey, true);
-    window.addEventListener('keyup', onKey, true);
-    window.addEventListener('blur', releaseKeys);
-    window.addEventListener('resize', fit);
-
-    api.onCredentials(openLogin);
-    api.onUpdate(applyOps);
-    api.onCursor(setCursor);
-    api.onClosed(onClosed);
-    api.onConfirm(openConfirm);
-    $('lostCancel').addEventListener('click', cancelReconnect);
     $('confirmYes').addEventListener('click', () => answerConfirm(true));
     $('confirmNo').addEventListener('click', () => answerConfirm(false));
     $('confirmBackdrop').addEventListener('keydown', (e) => e.key === 'Escape' && answerConfirm(false));
+    $('editForm').addEventListener('submit', saveEdit);
+    $('editCancel').addEventListener('click', closeEdit);
+    $('editRemove').addEventListener('click', () => {
+      const c = S.editing;
+      closeEdit();
+      removeComputer(c);
+    });
+    $('editSsh').addEventListener('change', () => ($('sshFields').hidden = !$('editSsh').checked));
+    $('editBackdrop').addEventListener('keydown', (e) => e.key === 'Escape' && closeEdit());
+    $('shortcutForm').addEventListener('submit', saveShortcut);
+    $('shortcutCancel').addEventListener('click', () => ($('shortcutBackdrop').hidden = true));
+    $('shortcutName').addEventListener('input', () => ($('shortcutName').dataset.touched = '1'));
+
+    window.addEventListener('keydown', onKey, true);
+    window.addEventListener('keyup', onKey, true);
+    window.addEventListener('blur', () => S.active && S.active.releaseKeys());
+    window.addEventListener('resize', () => S.active && S.active.fit());
+
+    // Files dropped on the remote screen are uploaded (computers using SSH).
+    $('viewers').addEventListener('dragover', (e) => S.active && S.active.info.ssh && e.preventDefault());
+    $('viewers').addEventListener('drop', (e) => {
+      e.preventDefault();
+      const s = S.active;
+      if (!s || !s.info.ssh) return;
+      const paths = [...e.dataTransfer.files].map((f) => api.pathForFile(f)).filter(Boolean);
+      uploadPaths(s, paths, S.filesFor === s ? S.filesPath : undefined);
+    });
+
+    // Sessions still connecting count too: the first picture can arrive before the connect call returns.
+    const find = (sid) => S.sessions.find((s) => s.sid === sid) || S.connecting.get(sid);
+    api.onUpdate(({ sid, ops }) => {
+      const s = find(sid);
+      if (s) s.applyOps(ops);
+    });
+    api.onCursor((c) => {
+      const s = find(c.sid);
+      if (s) s.setCursor(c);
+    });
+    api.onScreens(({ sid, screens }) => {
+      const s = find(sid);
+      if (!s) return;
+      s.setScreens(screens);
+      if (S.active === s) syncToolbar();
+    });
+    api.onStats(({ sid, kbps, rtt }) => {
+      const s = find(sid);
+      if (!s) return;
+      s.kbps = kbps;
+      s.rtt = rtt;
+      showStats(s);
+    });
+    api.onClosed(onClosed);
+    api.onCredentials(queueLogin);
+    api.onConfirm(openConfirm);
+    api.onFullscreen(onFullscreen);
   }
 
   window.toast = toast;
