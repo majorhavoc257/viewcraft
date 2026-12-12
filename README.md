@@ -50,7 +50,7 @@ npm run dist     # build the Windows installer into dist/
 ```
 
 Every push to `main` builds the installer on GitHub Actions (the run's **ViewCraft-Setup** artifact).
-To publish a release, bump `version` in `package.json`, then tag and push: `git tag v1.0.0 && git push origin v1.0.0`.
+To publish a release, bump `version` in `package.json` and push to `main`: the build publishes the installer as release `vX.Y.Z` when that release doesn't exist yet.
 
 ## Layout
 
