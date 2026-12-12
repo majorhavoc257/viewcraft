@@ -64,7 +64,7 @@ class RfbClient extends EventEmitter {
       throw e;
     }
     this.loop();
-    return { name: this.name, width: this.width, height: this.height, security: this.security };
+    return { name: this.name, width: this.width, height: this.height, security: this.security, certFingerprint: this.certFingerprint || '' };
   }
 
   async handshake() {
@@ -198,9 +198,14 @@ class RfbClient extends EventEmitter {
       s.once('error', (e) => reject(new Error(`The secure connection failed: ${e.message}`)));
     });
     const cert = secure.getPeerCertificate();
-    this.certFingerprint = cert && cert.fingerprint256;
+    this.certFingerprint = (cert && cert.fingerprint256) || '';
     this.sock = secure;
     this.r = new Reader(secure);
+    // Trust on first use: the app compares this with the fingerprint saved last time,
+    // before any password goes over the connection.
+    if (this.opts.checkCertificate && !(await this.opts.checkCertificate(this.certFingerprint))) {
+      throw Object.assign(new Error('Cancelled.'), { code: 'CANCELLED' });
+    }
   }
 
   async securityResult(minor) {

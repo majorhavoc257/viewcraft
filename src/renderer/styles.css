@@ -127,6 +127,13 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .check { display: flex; align-items: center; gap: 8px; cursor: pointer; font-size: 12.5px; }
 .check input { width: 16px; height: 16px; accent-color: var(--accent); margin: 0; }
 
+.lost { position: absolute; inset: 0; display: grid; place-items: center; background: rgba(10, 11, 14, 0.55); animation: fade 0.15s ease-out; }
+.lost-card { display: flex; align-items: center; gap: 12px; padding: 14px 16px; border-radius: 12px; background: var(--surface); border: 1px solid var(--border); box-shadow: var(--shadow); min-width: 320px; color: var(--text); }
+.lost-card .spin { color: var(--accent); flex: none; }
+.lost-card > div { flex: 1; }
+.head-ic.warn { color: var(--c-amber); background: color-mix(in srgb, var(--c-amber) 15%, transparent); }
+.btn.primary.danger { background: var(--danger); border-color: var(--danger); color: #fff; }
+
 /* ---------- shared components (from ZipCraft) ---------- */
 .backdrop { position: fixed; inset: 0; background: rgba(15, 17, 22, 0.36); display: flex; align-items: center; justify-content: center; z-index: 50; animation: fade 0.12s ease-out; }
 @keyframes fade { from { opacity: 0; } }

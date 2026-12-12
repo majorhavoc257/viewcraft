@@ -315,7 +315,7 @@
   }
 
   function onPointer(e) {
-    if (!S.session) return;
+    if (!S.session || S.reconnecting) return;
     e.preventDefault();
     if (e.type === 'pointerdown') {
       canvas().focus();
@@ -351,7 +351,7 @@
   }
 
   function onKey(e) {
-    if (!S.session || !$('loginBackdrop').hidden) return;
+    if (!S.session || S.reconnecting || !$('loginBackdrop').hidden || !$('confirmBackdrop').hidden) return;
     const down = e.type === 'keydown';
     e.preventDefault();
     // Ctrl+Alt+Enter is ViewCraft's own shortcut for full screen, so it isn't sent on.
@@ -387,8 +387,81 @@
   }
 
   async function disconnect() {
+    S.reconnecting = null;
+    $('lost').hidden = true;
     await api.call('vnc:disconnect');
     showHome();
+  }
+
+  // ---------------------------------------------------------------------------
+  // Reconnect: when the connection drops, keep the last picture up and try again
+  // a few times (after 1, 2, 4, 8 and 15 seconds) before going back home.
+  // ---------------------------------------------------------------------------
+  const RETRY_DELAYS = [1000, 2000, 4000, 8000, 15000];
+
+  async function onClosed({ reason }) {
+    const session = S.session;
+    if (!session) return;
+    releaseKeys();
+    const attempt = { address: session.address };
+    S.reconnecting = attempt;
+    $('lost').hidden = false;
+    let lastError = reason || 'The remote computer closed the connection.';
+    for (let i = 0; i < RETRY_DELAYS.length; i++) {
+      $('lostText').textContent = `Reconnecting (try ${i + 1} of ${RETRY_DELAYS.length})…`;
+      $('status').textContent = lastError;
+      await new Promise((r) => setTimeout(r, RETRY_DELAYS[i]));
+      if (S.reconnecting !== attempt) return; // cancelled
+      try {
+        const info = await api.call('vnc:connect', { address: attempt.address, reconnect: true });
+        if (S.reconnecting !== attempt) {
+          api.call('vnc:disconnect');
+          return;
+        }
+        S.reconnecting = null;
+        $('lost').hidden = true;
+        showViewer(info);
+        toast('Reconnected.', 'ok');
+        return;
+      } catch (err) {
+        lastError = err.message;
+        if (err.code === 'AUTH_FAILED' || err.code === 'CANCELLED') break;
+      }
+    }
+    if (S.reconnecting !== attempt) return;
+    S.reconnecting = null;
+    $('lost').hidden = true;
+    showHome(lastError);
+  }
+
+  function cancelReconnect() {
+    S.reconnecting = null;
+    $('lost').hidden = true;
+    api.call('vnc:disconnect');
+    showHome();
+  }
+
+  // ---------------------------------------------------------------------------
+  // Yes/no questions from the connection (for example a changed certificate)
+  // ---------------------------------------------------------------------------
+  function openConfirm(req) {
+    S.confirmId = req.id;
+    $('confirmIcon').innerHTML = icon('alert', 18);
+    $('confirmTitle').textContent = req.title;
+    $('confirmText').textContent = req.message;
+    $('confirmYes').textContent = req.yes || 'Continue';
+    $('confirmNo').textContent = req.no || 'Cancel';
+    $('confirmYes').classList.toggle('danger', !!req.danger);
+    $('confirmBackdrop').hidden = false;
+    $('confirmNo').focus();
+  }
+
+  function answerConfirm(yes) {
+    if (!S.confirmId) return;
+    const id = S.confirmId;
+    S.confirmId = null;
+    $('confirmBackdrop').hidden = true;
+    api.call('vnc:confirm-reply', { id, yes });
   }
 
   // ---------------------------------------------------------------------------
@@ -449,7 +522,12 @@
     api.onCredentials(openLogin);
     api.onUpdate(applyOps);
     api.onCursor(setCursor);
-    api.onClosed(({ reason }) => showHome(reason || 'The remote computer closed the connection.'));
+    api.onClosed(onClosed);
+    api.onConfirm(openConfirm);
+    $('lostCancel').addEventListener('click', cancelReconnect);
+    $('confirmYes').addEventListener('click', () => answerConfirm(true));
+    $('confirmNo').addEventListener('click', () => answerConfirm(false));
+    $('confirmBackdrop').addEventListener('keydown', (e) => e.key === 'Escape' && answerConfirm(false));
   }
 
   window.toast = toast;

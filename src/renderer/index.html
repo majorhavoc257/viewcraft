@@ -44,6 +44,13 @@
 
     <main class="viewer" id="viewer" hidden>
       <canvas id="screen" tabindex="0"></canvas>
+      <div class="lost" id="lost" hidden>
+        <div class="lost-card">
+          <span class="spin"></span>
+          <div><b>Connection lost</b><div class="hint" id="lostText"></div></div>
+          <button class="btn small" id="lostCancel">Cancel</button>
+        </div>
+      </div>
     </main>
 
     <footer class="statusbar">
@@ -77,6 +84,17 @@
         <button class="btn primary" type="submit">Save</button>
       </div>
     </form>
+  </div>
+
+  <div class="backdrop" id="confirmBackdrop" hidden>
+    <div class="dialog login">
+      <div class="dialog-head"><span class="head-ic warn" id="confirmIcon"></span><h2 id="confirmTitle"></h2></div>
+      <div class="dialog-body"><p class="sub" id="confirmText"></p></div>
+      <div class="dialog-foot">
+        <button class="btn" id="confirmNo"></button>
+        <button class="btn primary" id="confirmYes"></button>
+      </div>
+    </div>
   </div>
 
   <div class="backdrop" id="loginBackdrop" hidden>

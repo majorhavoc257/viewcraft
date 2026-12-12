@@ -83,7 +83,7 @@ async function connectTo(srv, creds = {}) {
 test('connects without a password and decodes a Raw rectangle', async () => {
   const srv = await fakeServer({ security: 1, check: async () => true });
   const { c, info, updated } = await connectTo(srv);
-  assert.deepStrictEqual(info, { name: 'test', width: 4, height: 2, security: 'none' });
+  assert.deepStrictEqual(info, { name: 'test', width: 4, height: 2, security: 'none', certFingerprint: '' });
   const ops = await updated;
   assert.strictEqual(ops[0].t, 'img');
   assert.deepStrictEqual([...ops[0].data.subarray(4, 8)], [10, 1, 2, 255]);

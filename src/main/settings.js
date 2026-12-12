@@ -6,6 +6,7 @@ const DEFAULTS = {
   theme: 'system', // system | light | dark
   lastHost: '',
   connections: [], // see connections.js
+  bounds: null, // last window size and position
 };
 
 class Settings {

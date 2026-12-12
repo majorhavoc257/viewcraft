@@ -19,7 +19,7 @@ class Connections {
   list() {
     return this.all()
       .sort((a, b) => (b.lastUsed || 0) - (a.lastUsed || 0))
-      .map(({ secret, ...c }) => ({ ...c, hasPassword: !!secret }));
+      .map(({ secret, certFingerprint, ...c }) => ({ ...c, hasPassword: !!secret }));
   }
 
   find(id) {
@@ -36,7 +36,7 @@ class Connections {
   }
 
   // Called after a successful connection.
-  async remember({ address, name, username, password, rememberPassword }) {
+  async remember({ address, name, username, password, rememberPassword, certFingerprint }) {
     const list = this.all();
     let c = list.find((x) => normalise(x.address) === normalise(address));
     if (!c) {
@@ -45,6 +45,7 @@ class Connections {
     }
     if (!c.name && name) c.name = name;
     if (username) c.username = username;
+    if (certFingerprint) c.certFingerprint = certFingerprint;
     c.lastUsed = Date.now();
     if (rememberPassword && password !== undefined && (await this.vault.available())) c.secret = await this.vault.encrypt(password);
     this.save(list);

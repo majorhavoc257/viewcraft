@@ -13,6 +13,7 @@ let mainWindow = null;
 let session = null; // the RfbClient for the open connection
 const pendingCreds = new Map(); // id -> { resolve, reject }
 let credSeq = 0;
+const sessionCreds = new Map(); // address -> last login that worked, kept in memory for reconnects
 
 const gotLock = app.requestSingleInstanceLock();
 if (!gotLock) {
@@ -36,9 +37,12 @@ function themeBackground() {
 }
 
 function createMainWindow() {
+  const b = settings.get('bounds') || {};
   mainWindow = new BrowserWindow({
-    width: 1100,
-    height: 720,
+    width: b.width || 1100,
+    height: b.height || 720,
+    x: b.x,
+    y: b.y,
     minWidth: 640,
     minHeight: 440,
     show: false,
@@ -54,7 +58,14 @@ function createMainWindow() {
     },
   });
   mainWindow.loadFile(path.join(__dirname, '..', 'renderer', 'index.html'));
-  mainWindow.once('ready-to-show', () => mainWindow.show());
+  mainWindow.once('ready-to-show', () => {
+    if (b.maximized) mainWindow.maximize();
+    mainWindow.show();
+  });
+  mainWindow.on('close', () => {
+    if (mainWindow.isFullScreen()) return;
+    settings.set({ bounds: { ...mainWindow.getNormalBounds(), maximized: mainWindow.isMaximized() } });
+  });
   mainWindow.on('closed', () => {
     mainWindow = null;
   });
@@ -87,6 +98,23 @@ handle('app:info', () => ({ version: app.getVersion(), dark: nativeTheme.shouldU
 function send(channel, payload) {
   if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(channel, payload);
 }
+
+// Asks the renderer a yes/no question and waits for the answer.
+function askConfirm(req) {
+  return new Promise((resolve) => {
+    const id = ++credSeq;
+    pendingCreds.set(id, { resolve, reject: () => resolve(false) });
+    send('vnc:confirm', { id, ...req });
+  });
+}
+
+handle('vnc:confirm-reply', ({ id, yes }) => {
+  const p = pendingCreds.get(id);
+  if (!p) return false;
+  pendingCreds.delete(id);
+  p.resolve(!!yes);
+  return true;
+});
 
 // The client calls this when the server wants a password; the renderer shows the login dialog.
 function askCredentials(req, authError) {
@@ -141,18 +169,35 @@ function endSession() {
   s.close();
 }
 
-handle('vnc:connect', async ({ address, authError }) => {
+handle('vnc:connect', async ({ address, authError, reconnect }) => {
   address = String(address || '').trim();
   const { host, port } = parseAddress(address);
   endSession();
   // Try the saved password first (once); after that, or without one, ask.
+  // Reconnects reuse the login that worked a moment ago, without asking.
   let used = null;
   const getCredentials = async (req) => {
+    if (!used && reconnect && sessionCreds.has(address)) {
+      used = { ...sessionCreds.get(address) };
+      return used;
+    }
     const saved = !used && !authError ? await connections.credentials(address) : null;
     used = saved ? { ...saved, fromSaved: true } : await askCredentials(req, authError);
     return used;
   };
-  const client = new RfbClient({ host, port, getCredentials });
+  // Encrypted servers: remember the certificate the first time, warn if it ever changes.
+  const checkCertificate = async (fingerprint) => {
+    const known = (connections.findByAddress(address) || {}).certFingerprint;
+    if (!known || known === fingerprint) return true;
+    return askConfirm({
+      title: "This computer's identity changed",
+      message: `${host} is showing a different security certificate than last time. That's expected if its VNC server was reinstalled, but it can also mean someone is intercepting the connection. Only continue if you know why it changed.`,
+      yes: 'Connect anyway',
+      no: 'Cancel',
+      danger: true,
+    });
+  };
+  const client = new RfbClient({ host, port, getCredentials, checkCertificate });
   session = client;
   client.on('update', (ops) => client === session && send('vnc:update', ops));
   client.on('cursor', (c) => client === session && send('vnc:cursor', c));
@@ -177,11 +222,14 @@ handle('vnc:connect', async ({ address, authError }) => {
       username: used && used.username,
       password: used && used.password,
       rememberPassword: !!(used && used.remember),
+      certFingerprint: info.certFingerprint,
     });
+    if (used) sessionCreds.set(address, { username: used.username, password: used.password });
     const saved = connections.find(id);
     if (mainWindow) mainWindow.setTitle(`${saved.name || info.name || host} - ViewCraft`);
     startClipboardSync();
-    return { ...info, host, port, address, id, title: saved.name || info.name || host, scale: saved.scale || 'fit' };
+    const { certFingerprint, ...pub } = info;
+    return { ...pub, host, port, address, id, title: saved.name || info.name || host, scale: saved.scale || 'fit' };
   } catch (e) {
     if (session === client) session = null;
     if (e.code === 'AUTH_FAILED' && used && used.fromSaved) {

@@ -10,7 +10,7 @@ A simple VNC viewer for Windows, in the same style as ZipCraft. It connects to a
 | 1 | Project, look, Windows installer build | Done |
 | 2 | VNC engine: connect, log in, see the screen, mouse and keyboard | Done |
 | 3 | Saved connections, clipboard sync, fullscreen, scaling options | Done |
-| 4 | Reconnect, clear errors, polish | Next |
+| 4 | Reconnect, certificate check, polish | Done |
 
 ## What works
 
@@ -20,6 +20,10 @@ A simple VNC viewer for Windows, in the same style as ZipCraft. It connects to a
 - Clipboard text syncs both ways (Latin-1, the classic VNC clipboard).
 - Fit to window or actual size (remembered per computer), and full screen with Ctrl+Alt+Enter. In full screen,
   touch the top edge for a bar with Ctrl+Alt+Del, exit and disconnect.
+- If the connection drops, the last picture stays up and ViewCraft reconnects on its own (5 tries over about 30 seconds).
+- Encrypted (TLS) servers: the certificate is remembered the first time, and you're warned before logging in if it
+  ever changes.
+- The window remembers its size and position.
 - Logins: no password, VNC password, Mac Screen Sharing account login (Apple's type 30), and VeNCrypt over TLS
   (X509Vnc, X509Plain, X509None, Plain). Anonymous-TLS VeNCrypt types aren't available in Electron's TLS library.
 - Encodings: ZRLE, Hextile, RRE, CopyRect and Raw, plus the remote cursor shape and screen resizes.
@@ -45,7 +49,8 @@ npm run icons    # redraw the app icon
 npm run dist     # build the Windows installer into dist/
 ```
 
-Every push to `main` builds the installer on GitHub Actions. Download it from the run's **ViewCraft-Setup** artifact.
+Every push to `main` builds the installer on GitHub Actions (the run's **ViewCraft-Setup** artifact).
+To publish a release, bump `version` in `package.json`, then tag and push: `git tag v1.0.0 && git push origin v1.0.0`.
 
 ## Layout
 
