@@ -5,6 +5,7 @@ const path = require('path');
 const DEFAULTS = {
   theme: 'system', // system | light | dark
   lastHost: '',
+  connections: [], // see connections.js
 };
 
 class Settings {

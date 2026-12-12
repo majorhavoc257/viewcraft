@@ -16,6 +16,8 @@
       </div>
       <div class="spacer"></div>
       <div class="session-actions" id="sessionActions" hidden>
+        <button class="icon-btn" id="btnScale" title="Fit to window or actual size"></button>
+        <button class="icon-btn" id="btnFullscreen" title="Full screen (Ctrl+Alt+Enter)"></button>
         <button class="btn small" id="btnCad" title="Send Ctrl+Alt+Del to the remote computer"></button>
         <button class="btn small danger" id="btnDisconnect" title="Disconnect"></button>
       </div>
@@ -34,6 +36,10 @@
         <p class="hint">Add <b>:1</b> for display 1 (port 5901), or <b>::5905</b> for an exact port.</p>
         <div class="result" id="result" hidden></div>
       </section>
+      <section class="saved" id="saved" hidden>
+        <h2>Your computers</h2>
+        <div class="saved-grid" id="savedGrid"></div>
+      </section>
     </main>
 
     <main class="viewer" id="viewer" hidden>
@@ -48,6 +54,31 @@
   </div>
   <div class="toasts" id="toasts"></div>
 
+  <div class="fs-bar" id="fsBar" hidden>
+    <span class="fs-name" id="fsName"></span>
+    <button class="btn small" id="fsCad">Ctrl+Alt+Del</button>
+    <button class="btn small" id="fsExit"></button>
+    <button class="btn small danger" id="fsDisconnect">Disconnect</button>
+  </div>
+
+  <div class="backdrop" id="editBackdrop" hidden>
+    <form class="dialog login" id="editForm" autocomplete="off">
+      <div class="dialog-head"><span class="head-ic" id="editIcon"></span><h2>Edit computer</h2></div>
+      <div class="dialog-body">
+        <div class="field"><label for="editName">Name</label><input class="input" id="editName" spellcheck="false" /></div>
+        <div class="field"><label for="editAddress">Address</label><input class="input" id="editAddress" spellcheck="false" /></div>
+        <div class="field" id="editUserField"><label for="editUser">Username</label><input class="input" id="editUser" spellcheck="false" /></div>
+        <label class="check" id="editForgetRow"><input type="checkbox" id="editForget" /> Forget the saved password</label>
+      </div>
+      <div class="dialog-foot">
+        <button class="btn danger" type="button" id="editRemove">Remove</button>
+        <span class="spacer"></span>
+        <button class="btn" type="button" id="editCancel">Cancel</button>
+        <button class="btn primary" type="submit">Save</button>
+      </div>
+    </form>
+  </div>
+
   <div class="backdrop" id="loginBackdrop" hidden>
     <form class="dialog login" id="loginForm" autocomplete="off">
       <div class="dialog-head"><span class="head-ic" id="loginIcon"></span><h2 id="loginTitle">Log in</h2></div>
@@ -56,6 +87,7 @@
         <div class="login-error" id="loginError" hidden></div>
         <div class="field" id="userField"><label for="loginUser">Username</label><input class="input" id="loginUser" spellcheck="false" /></div>
         <div class="field"><label for="loginPass">Password</label><input class="input" id="loginPass" type="password" /></div>
+        <label class="check"><input type="checkbox" id="loginRemember" checked /> Remember password on this PC</label>
       </div>
       <div class="dialog-foot">
         <button class="btn" type="button" id="loginCancel">Cancel</button>

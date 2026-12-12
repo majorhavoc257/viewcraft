@@ -353,7 +353,8 @@ class RfbClient extends EventEmitter {
   }
 
   clipboard(text) {
-    const t = Buffer.from(String(text).replace(/\r\n/g, '\n'), 'latin1');
+    // Classic VNC clipboard text is Latin-1; anything outside it becomes "?".
+    const t = Buffer.from(String(text).replace(/\r\n/g, '\n').replace(/[^\x00-\xff]/g, '?'), 'latin1');
     const b = Buffer.alloc(8);
     b[0] = 6;
     b.writeUInt32BE(t.length, 4);

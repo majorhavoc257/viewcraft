@@ -1,7 +1,7 @@
 {
   "name": "viewcraft",
   "productName": "ViewCraft",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "A simple VNC viewer for Windows",
   "main": "src/main/main.js",
   "author": "Daniel",

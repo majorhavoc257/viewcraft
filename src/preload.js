@@ -24,4 +24,5 @@ contextBridge.exposeInMainWorld('api', {
   onClosed: (fn) => on('vnc:closed', fn),
   onBell: (fn) => on('vnc:bell', fn),
   onCredentials: (fn) => on('vnc:credentials', fn),
+  onFullscreen: (fn) => on('window:fullscreen', fn),
 });

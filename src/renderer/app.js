@@ -1,7 +1,7 @@
 'use strict';
 (function () {
   const $ = (id) => document.getElementById(id);
-  const S = { settings: {}, busy: false };
+  const S = { settings: {}, busy: false, scale: 'fit', fullscreen: false };
 
   function esc(s) {
     return String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
@@ -56,6 +56,7 @@
     if (e) e.preventDefault();
     if (S.busy && !authError) return;
     const address = $('address').value.trim();
+    if (!authError) $('loginUser').value = (S.saved.find((c) => c.address === address) || {}).username || '';
     if (!address) {
       $('address').focus();
       return;
@@ -70,6 +71,7 @@
       if (err.code === 'AUTH_FAILED') return connect(null, err.message); // ask again, with the reason
       if (err.code !== 'CANCELLED') showResult('err', esc(err.message));
       $('status').textContent = 'Ready';
+      loadSaved();
     } finally {
       closeLogin();
       setBusy(false);
@@ -106,7 +108,7 @@
     if (!S.loginId) return;
     const id = S.loginId;
     closeLogin();
-    await api.call('vnc:credentials-reply', { id, cancel, username: $('loginUser').value, password: $('loginPass').value });
+    await api.call('vnc:credentials-reply', { id, cancel, username: $('loginUser').value, password: $('loginPass').value, remember: $('loginRemember').checked });
     $('loginPass').value = '';
   }
 
@@ -130,7 +132,9 @@
     $('viewer').hidden = false;
     $('sessionBar').hidden = false;
     $('sessionActions').hidden = false;
-    $('sessionName').textContent = info.name || info.host;
+    $('sessionName').textContent = info.title;
+    $('fsName').textContent = info.title;
+    setScale(info.scale || 'fit', false);
     $('sessionSecurity').textContent = SECURITY_LABEL[info.security] || info.security;
     $('status').textContent = `Connected to ${info.host}, ${info.width} × ${info.height}`;
     fit();
@@ -139,6 +143,8 @@
 
   function showHome(reason) {
     releaseKeys();
+    if (S.fullscreen) api.call('window:fullscreen', { on: false });
+    loadSaved();
     S.session = null;
     S.buttons = 0;
     document.querySelector('.app').classList.remove('connected');
@@ -151,14 +157,110 @@
     $('address').focus();
   }
 
-  // Scale the remote screen down to fit the window, never up past 100%.
+  // "fit" scales the remote screen to the window (down always, up only in full screen);
+  // "actual" shows it pixel for pixel with scroll bars.
   function fit() {
     if (!S.session) return;
     const c = canvas();
     const box = $('viewer');
-    const scale = Math.min(1, (box.clientWidth - 16) / c.width, (box.clientHeight - 16) / c.height);
+    const actual = S.scale === 'actual';
+    box.classList.toggle('actual', actual);
+    const pad = S.fullscreen ? 0 : 16;
+    const scale = actual ? 1 : Math.min(S.fullscreen ? Infinity : 1, (box.clientWidth - pad) / c.width, (box.clientHeight - pad) / c.height);
     c.style.width = `${Math.floor(c.width * scale)}px`;
     c.style.height = `${Math.floor(c.height * scale)}px`;
+  }
+
+  function setScale(mode, save = true) {
+    S.scale = mode;
+    $('btnScale').innerHTML = icon(mode === 'fit' ? 'actual' : 'fit', 18);
+    $('btnScale').title = mode === 'fit' ? 'Show at actual size' : 'Fit to window';
+    fit();
+    if (save && S.session && S.session.id) api.call('connections:update', { id: S.session.id, scale: mode }).catch(() => {});
+  }
+
+  function toggleFullscreen() {
+    api.call('window:fullscreen', { on: !S.fullscreen });
+  }
+
+  function onFullscreen(on) {
+    S.fullscreen = on;
+    document.querySelector('.app').classList.toggle('fullscreen', on);
+    $('fsBar').hidden = !on;
+    $('fsBar').classList.remove('show');
+    $('btnFullscreen').innerHTML = icon(on ? 'exitFullscreen' : 'fullscreen', 18);
+    setTimeout(fit, 50);
+  }
+
+  // In full screen, a bar slides down when the pointer touches the top edge.
+  function onFsHover(e) {
+    if (!S.fullscreen) return;
+    const bar = $('fsBar');
+    if (e.clientY <= 2) bar.classList.add('show');
+    else if (!bar.contains(e.target) && e.clientY > bar.offsetHeight + 30) bar.classList.remove('show');
+  }
+
+  // ---------------------------------------------------------------------------
+  // Saved computers
+  // ---------------------------------------------------------------------------
+  S.saved = [];
+
+  async function loadSaved() {
+    S.saved = await api.call('connections:list');
+    const grid = $('savedGrid');
+    grid.innerHTML = '';
+    for (const c of S.saved) {
+      const el = document.createElement('div');
+      el.className = 'pc';
+      el.title = `Connect to ${c.address}`;
+      el.innerHTML = `<span class="side-ic">${icon('monitor', 20, '', true)}</span>
+        <div class="meta"><div class="name">${esc(c.name || c.address)}</div>
+        <div class="addr">${c.hasPassword ? icon('lock', 12) : ''}${esc(c.address)}</div></div>
+        <button class="icon-btn edit" title="Edit">${icon('edit', 15)}</button>`;
+      el.addEventListener('click', (e) => {
+        if (e.target.closest('.edit')) return openEdit(c);
+        $('address').value = c.address;
+        connect();
+      });
+      grid.appendChild(el);
+    }
+    $('saved').hidden = S.saved.length === 0;
+  }
+
+  function openEdit(c) {
+    S.editing = c;
+    $('editIcon').innerHTML = icon('edit', 18);
+    $('editName').value = c.name || '';
+    $('editAddress').value = c.address;
+    $('editUser').value = c.username || '';
+    $('editUserField').hidden = !c.username;
+    $('editForget').checked = false;
+    $('editForgetRow').hidden = !c.hasPassword;
+    $('editBackdrop').hidden = false;
+    $('editName').focus();
+  }
+
+  function closeEdit() {
+    $('editBackdrop').hidden = true;
+    S.editing = null;
+  }
+
+  async function saveEdit(e) {
+    e.preventDefault();
+    if (!S.editing) return;
+    const address = $('editAddress').value.trim();
+    if (!address) return $('editAddress').focus();
+    await api.call('connections:update', { id: S.editing.id, name: $('editName').value, address, username: $('editUser').value, forgetPassword: $('editForget').checked });
+    closeEdit();
+    loadSaved();
+  }
+
+  async function removeEdit() {
+    if (!S.editing) return;
+    await api.call('connections:remove', { id: S.editing.id });
+    toast(`Removed ${S.editing.name || S.editing.address}.`);
+    closeEdit();
+    loadSaved();
   }
 
   function applyOps(ops) {
@@ -252,6 +354,12 @@
     if (!S.session || !$('loginBackdrop').hidden) return;
     const down = e.type === 'keydown';
     e.preventDefault();
+    // Ctrl+Alt+Enter is ViewCraft's own shortcut for full screen, so it isn't sent on.
+    if (down && e.key === 'Enter' && e.ctrlKey && e.altKey) {
+      releaseKeys();
+      toggleFullscreen();
+      return;
+    }
     if (down) {
       const sym = keysymFor(e);
       if (!sym) return;
@@ -296,6 +404,7 @@
     $('homeTile').innerHTML = icon('monitor', 34, '', true);
     $('version').textContent = `v${info.version}`;
     $('address').value = S.settings.lastHost || '';
+    loadSaved();
     $('address').select();
     setBusy(false);
 
@@ -312,6 +421,21 @@
     });
     $('loginCancel').addEventListener('click', () => answerLogin(true));
     $('loginBackdrop').addEventListener('keydown', (e) => e.key === 'Escape' && answerLogin(true));
+
+    $('btnScale').addEventListener('click', () => setScale(S.scale === 'fit' ? 'actual' : 'fit'));
+    $('btnFullscreen').innerHTML = icon('fullscreen', 18);
+    $('btnFullscreen').addEventListener('click', toggleFullscreen);
+    $('fsExit').innerHTML = `${icon('exitFullscreen', 14)}Exit full screen`;
+    $('fsExit').addEventListener('click', toggleFullscreen);
+    $('fsCad').addEventListener('click', sendCtrlAltDel);
+    $('fsDisconnect').addEventListener('click', disconnect);
+    window.addEventListener('pointermove', onFsHover);
+    api.onFullscreen(onFullscreen);
+
+    $('editForm').addEventListener('submit', saveEdit);
+    $('editCancel').addEventListener('click', closeEdit);
+    $('editRemove').addEventListener('click', removeEdit);
+    $('editBackdrop').addEventListener('keydown', (e) => e.key === 'Escape' && closeEdit());
 
     const c = canvas();
     for (const t of ['pointerdown', 'pointerup', 'pointermove']) c.addEventListener(t, onPointer);

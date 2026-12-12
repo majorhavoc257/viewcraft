@@ -9,12 +9,17 @@ A simple VNC viewer for Windows, in the same style as ZipCraft. It connects to a
 | --- | --- | --- |
 | 1 | Project, look, Windows installer build | Done |
 | 2 | VNC engine: connect, log in, see the screen, mouse and keyboard | Done |
-| 3 | Saved connections, clipboard sync, fullscreen, scaling options | Next |
-| 4 | Reconnect, clear errors, polish | Planned |
+| 3 | Saved connections, clipboard sync, fullscreen, scaling options | Done |
+| 4 | Reconnect, clear errors, polish | Next |
 
 ## What works
 
-- Connect, see the remote screen (scaled down to fit the window) and use mouse, wheel and keyboard.
+- Connect, see the remote screen and use mouse, wheel and keyboard.
+- Every computer you connect to is saved on the home screen. Tick "Remember password" to store the password,
+  encrypted with Windows DPAPI for your user account (Electron `safeStorage`). Edit or remove from the card's pencil.
+- Clipboard text syncs both ways (Latin-1, the classic VNC clipboard).
+- Fit to window or actual size (remembered per computer), and full screen with Ctrl+Alt+Enter. In full screen,
+  touch the top edge for a bar with Ctrl+Alt+Del, exit and disconnect.
 - Logins: no password, VNC password, Mac Screen Sharing account login (Apple's type 30), and VeNCrypt over TLS
   (X509Vnc, X509Plain, X509None, Plain). Anonymous-TLS VeNCrypt types aren't available in Electron's TLS library.
 - Encodings: ZRLE, Hextile, RRE, CopyRect and Raw, plus the remote cursor shape and screen resizes.
