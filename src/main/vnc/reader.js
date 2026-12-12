@@ -26,6 +26,14 @@ class Reader {
     sock.on('error', this.onError);
   }
 
+  // Hands back whatever has arrived but not been read yet (used when switching to an encrypted layer).
+  drain() {
+    const out = Buffer.concat(this.chunks);
+    this.chunks = [];
+    this.len = 0;
+    return out;
+  }
+
   detach() {
     this.sock.off('data', this.onData);
     this.sock.off('close', this.onClose);

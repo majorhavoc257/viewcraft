@@ -8,12 +8,15 @@ const ENC = {
   COPYRECT: 1,
   RRE: 2,
   HEXTILE: 5,
+  TIGHT: 7,
   ZRLE: 16,
   // Pseudo-encodings
   CURSOR: -239,
   DESKTOP_SIZE: -223,
   LAST_RECT: -224,
   EXT_DESKTOP_SIZE: -308,
+  JPEG_QUALITY_0: -32, // -32 + quality (0-9)
+  COMPRESS_LEVEL_0: -256, // -256 + level (0-9)
 };
 
 function opaque(buf) {

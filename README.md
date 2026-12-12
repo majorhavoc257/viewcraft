@@ -21,13 +21,14 @@ A simple VNC viewer for Windows, in the same style as ZipCraft. It connects to a
 - Fit to window or actual size (remembered per computer), and full screen with Ctrl+Alt+Enter. In full screen,
   touch the top edge for a bar with Ctrl+Alt+Del, exit and disconnect.
 - If the connection drops, the last picture stays up and ViewCraft reconnects on its own (5 tries over about 30 seconds).
-- Encrypted (TLS) servers: the certificate is remembered the first time, and you're warned before logging in if it
-  ever changes.
 - The window remembers its size and position.
-- Logins: no password, VNC password, Mac Screen Sharing account login (Apple's type 30), and VeNCrypt over TLS
-  (X509Vnc, X509Plain, X509None, Plain). Anonymous-TLS VeNCrypt types aren't available in Electron's TLS library.
-- Encodings: ZRLE, Hextile, RRE, CopyRect and Raw, plus the remote cursor shape and screen resizes.
-- Not yet: RealVNC's own login and RSA-AES (newer wayvnc and TigerVNC). Set those servers to allow VNC password login.
+- Logins: no password, VNC password, Mac Screen Sharing account login (Apple's type 30), RSA-AES (RA2, RA2ne,
+  RA2_256, RA2ne_256: TigerVNC 1.13+, wayvnc), and VeNCrypt: certificate TLS (X509Vnc/Plain/None) and anonymous TLS
+  (TLSVnc/Plain/None, TigerVNC's default). Electron's TLS library has no anonymous cipher suites, so
+  `src/main/vnc/anontls.js` is a small TLS 1.2 client for ECDH_anon/DH_anon with AES-CBC or AES-GCM.
+- Encrypted servers: the certificate or RSA key is remembered the first time; you're warned if it changes.
+- Encodings: Tight (with JPEG), ZRLE, Hextile, RRE, CopyRect and Raw, plus the remote cursor shape and screen resizes.
+- Not yet: the two-step RSA-AES types (13, 133).
 
 ## Addresses
 
@@ -55,6 +56,7 @@ To publish a release, bump `version` in `package.json` and push to `main`: the b
 ## Layout
 
 - `src/main/` — Electron main process: window, settings, networking.
-- `src/main/vnc/` — the RFB client: `client.js` (protocol), `decoders.js`, `auth.js`, `des.js`.
+- `src/main/vnc/` — the RFB client: `client.js` (protocol), `decoders.js`, `tight.js`, `auth.js`, `des.js`,
+  `ra2.js` + `eax.js` (RSA-AES), `anontls.js` (anonymous TLS).
 - `src/preload.js` — the small `window.api` bridge.
 - `src/renderer/` — the UI. `styles.css` uses ZipCraft's colours, fonts and components.

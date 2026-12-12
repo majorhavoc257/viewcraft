@@ -19,12 +19,13 @@ test('VNC auth only uses the first 8 password characters', () => {
   assert.notDeepStrictEqual(vncAuthResponse('passwor', ch), vncAuthResponse('password', ch));
 });
 
-test('security choice prefers no password, then Mac login, then VNC password', () => {
+test('security choice prefers no password, then encrypted logins, then Mac login, then VNC password', () => {
   assert.strictEqual(pickSecurity([2, 1]), 1);
   assert.strictEqual(pickSecurity([2, 30]), 30);
-  assert.strictEqual(pickSecurity([19, 2]), 2);
+  assert.strictEqual(pickSecurity([19, 2]), 19);
   assert.strictEqual(pickSecurity([19]), 19);
-  assert.strictEqual(pickSecurity([5, 6]), 0);
+  assert.strictEqual(pickSecurity([5, 6, 2]), 5);
+  assert.strictEqual(pickSecurity([13]), 0);
 });
 
 // A tiny fake VNC server: greets, runs one security type, then sends a 4x2 screen as Raw.

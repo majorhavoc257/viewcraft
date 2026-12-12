@@ -8,12 +8,27 @@ const { Reader } = require('./reader');
 const { vncAuthResponse, ardResponse } = require('./auth');
 const D = require('./decoders');
 const { friendlyNetError } = require('../probe');
+const { RA2, ra2Handshake } = require('./ra2');
+const { TightDecoder } = require('./tight');
+const { anonTlsConnect } = require('./anontls');
 
-const SEC = { NONE: 1, VNC: 2, VENCRYPT: 19, ARD: 30 };
+const SEC = { NONE: 1, VNC: 2, RA2: 5, RA2NE: 6, VENCRYPT: 19, ARD: 30, RA2_256: 129, RA2NE_256: 130 };
 const VENC = { PLAIN: 256, TLS_NONE: 257, TLS_VNC: 258, TLS_PLAIN: 259, X509_NONE: 260, X509_VNC: 261, X509_PLAIN: 262 };
 
-// Encodings we ask for, best first.
-const ENCODINGS = [D.ENC.COPYRECT, D.ENC.ZRLE, D.ENC.HEXTILE, D.ENC.RRE, D.ENC.RAW, D.ENC.CURSOR, D.ENC.DESKTOP_SIZE, D.ENC.EXT_DESKTOP_SIZE, D.ENC.LAST_RECT];
+// Encodings we ask for, best first. Tight with JPEG is far lighter on slow links; the quality
+// preset decides whether JPEG is allowed and how good it looks.
+const QUALITY = {
+  best: { encodings: [D.ENC.ZRLE, D.ENC.TIGHT, D.ENC.HEXTILE], jpeg: null, compress: 2 },
+  balanced: { encodings: [D.ENC.TIGHT, D.ENC.ZRLE, D.ENC.HEXTILE], jpeg: 8, compress: 2 },
+  fast: { encodings: [D.ENC.TIGHT, D.ENC.ZRLE, D.ENC.HEXTILE], jpeg: 4, compress: 6 },
+};
+function encodingList(preset) {
+  const q = QUALITY[preset] || QUALITY.balanced;
+  const list = [D.ENC.COPYRECT, ...q.encodings, D.ENC.RRE, D.ENC.RAW, D.ENC.CURSOR, D.ENC.DESKTOP_SIZE, D.ENC.EXT_DESKTOP_SIZE, D.ENC.LAST_RECT];
+  if (q.jpeg !== null) list.push(D.ENC.JPEG_QUALITY_0 + q.jpeg);
+  list.push(D.ENC.COMPRESS_LEVEL_0 + q.compress);
+  return list;
+}
 
 class AuthError extends Error {
   constructor(message) {
@@ -34,6 +49,8 @@ class RfbClient extends EventEmitter {
     this.height = 0;
     this.name = '';
     this.zrle = new D.ZrleDecoder();
+    this.tight = new TightDecoder();
+    this.quality = opts.quality || 'balanced';
     this.security = '';
   }
 
@@ -102,7 +119,7 @@ class RfbClient extends EventEmitter {
     this.name = (await this.r.read(init.readUInt32BE(20))).toString('utf8');
 
     this.setPixelFormat();
-    this.setEncodings(ENCODINGS);
+    this.setEncodings(encodingList(this.quality));
     this.requestUpdate(false);
   }
 
@@ -132,6 +149,18 @@ class RfbClient extends EventEmitter {
       await this.securityResult(minor);
       return;
     }
+    if ([RA2.RA2, RA2.RA2NE, RA2.RA2_256, RA2.RA2NE_256].includes(type)) {
+      const res = await ra2Handshake(this.sock, this.r, type, {
+        checkKey: this.opts.checkCertificate,
+        getCredentials: (req) => this.opts.getCredentials({ ...req, host, kind: 'ra2' }),
+      });
+      this.sock = res.channel;
+      this.r = res.reader;
+      this.certFingerprint = res.fingerprint;
+      this.security = res.encrypted ? 'ra2' : 'ra2ne';
+      await this.securityResult(minor);
+      return;
+    }
     if (type === SEC.VENCRYPT) {
       await this.veNCrypt();
       await this.securityResult(minor);
@@ -155,27 +184,26 @@ class RfbClient extends EventEmitter {
     const n = await r.u8();
     const subs = [];
     for (let i = 0; i < n; i++) subs.push(await r.u32());
-    const order = [VENC.X509_VNC, VENC.X509_PLAIN, VENC.X509_NONE, VENC.PLAIN];
+    // Certificate-based TLS first (it can prove who the server is), then anonymous TLS.
+    const order = [VENC.X509_VNC, VENC.X509_PLAIN, VENC.X509_NONE, VENC.TLS_VNC, VENC.TLS_PLAIN, VENC.TLS_NONE, VENC.PLAIN];
     const sub = order.find((s) => subs.includes(s));
-    if (!sub) {
-      throw new Error(
-        "This server only offers anonymous TLS logins, which ViewCraft can't use. On the server, allow VncAuth or X509Vnc security (for TigerVNC: -SecurityTypes VncAuth,X509Vnc)."
-      );
-    }
+    if (!sub) throw new Error(`This server offers no VeNCrypt login ViewCraft supports (types ${subs.join(', ')}).`);
     const b = Buffer.alloc(4);
     b.writeUInt32BE(sub);
     this.write(b);
+    const anon = [VENC.TLS_NONE, VENC.TLS_VNC, VENC.TLS_PLAIN].includes(sub);
     if (sub !== VENC.PLAIN) {
       if ((await r.u8()) !== 1) throw new Error('The server refused the TLS login.');
-      await this.startTls();
+      if (anon) await this.startAnonTls();
+      else await this.startTls();
     }
-    if (sub === VENC.X509_VNC) {
-      this.security = 'tls+vnc';
+    if (sub === VENC.X509_VNC || sub === VENC.TLS_VNC) {
+      this.security = anon ? 'anon+vnc' : 'tls+vnc';
       await this.vncAuth();
-    } else if (sub === VENC.X509_NONE) {
-      this.security = 'tls';
+    } else if (sub === VENC.X509_NONE || sub === VENC.TLS_NONE) {
+      this.security = anon ? 'anon' : 'tls';
     } else {
-      this.security = sub === VENC.PLAIN ? 'plain' : 'tls+plain';
+      this.security = sub === VENC.PLAIN ? 'plain' : anon ? 'anon+plain' : 'tls+plain';
       const { username, password } = await this.opts.getCredentials({ needUsername: true, host: this.opts.host, kind: 'plain' });
       const u = Buffer.from(String(username || ''), 'utf8');
       const p = Buffer.from(String(password || ''), 'utf8');
@@ -206,6 +234,22 @@ class RfbClient extends EventEmitter {
     if (this.opts.checkCertificate && !(await this.opts.checkCertificate(this.certFingerprint))) {
       throw Object.assign(new Error('Cancelled.'), { code: 'CANCELLED' });
     }
+  }
+
+  // Anonymous TLS: encrypted, but nothing identifies the server.
+  async startAnonTls() {
+    const pending = this.r.drain();
+    if (pending.length) throw new Error('The server sent data before the secure connection started.');
+    this.r.detach();
+    const raw = this.sock;
+    raw.on('error', () => {});
+    try {
+      this.sock = await anonTlsConnect(raw);
+    } catch (e) {
+      throw new Error(`The secure connection failed: ${e.message}`);
+    }
+    this.r = new Reader(this.sock);
+    this.sock.resume();
   }
 
   async securityResult(minor) {
@@ -273,6 +317,9 @@ class RfbClient extends EventEmitter {
         case D.ENC.ZRLE:
           ops.push(await this.zrle.decode(r, x, y, w, ht));
           break;
+        case D.ENC.TIGHT:
+          ops.push(await this.tight.decode(r, x, y, w, ht));
+          break;
         case D.ENC.CURSOR:
           this.emit('cursor', await D.cursor(r, x, y, w, ht));
           break;
@@ -291,6 +338,12 @@ class RfbClient extends EventEmitter {
     }
     if (ops.length) this.emit('update', ops);
     this.requestUpdate(true);
+  }
+
+  // Changes the quality preset on a live connection.
+  setQuality(preset) {
+    this.quality = preset;
+    this.setEncodings(encodingList(preset));
   }
 
   resize(w, h, ops) {
@@ -382,19 +435,19 @@ function clamp(v, max) {
   return Math.max(0, Math.min(Math.round(v), Math.max(0, max - 1)));
 }
 
-// Best first: no password, then the common logins. VeNCrypt only when nothing simpler is offered,
-// because its anonymous-TLS variants can't be used and there's no going back once picked.
+// Best first: no password, then the common logins.
+// Encrypted sessions (RSA-AES, VeNCrypt/TLS) come before the classic password.
 function pickSecurity(offered) {
-  for (const t of [SEC.NONE, SEC.ARD, SEC.VNC, SEC.VENCRYPT]) if (offered.includes(t)) return t;
+  for (const t of [SEC.NONE, SEC.RA2_256, SEC.RA2, SEC.VENCRYPT, SEC.ARD, SEC.VNC, SEC.RA2NE_256, SEC.RA2NE]) if (offered.includes(t)) return t;
   return 0;
 }
 
 function unsupportedSecurityMessage(offered) {
-  if (offered.some((t) => [5, 6, 13, 129, 133].includes(t))) {
-    return "This server only allows RealVNC's or RSA-AES logins, which ViewCraft doesn't support yet. In the server's options, allow \"VNC password\" authentication.";
+  if (offered.some((t) => [13, 133].includes(t))) {
+    return 'This server only allows the two-step RSA-AES login, which ViewCraft doesn\'t support yet. In the server\'s options, allow RA2 or "VNC password" authentication.';
   }
   return `This server asks for a login ViewCraft doesn't support (types ${offered.join(', ')}).`;
 }
 
-module.exports = { RfbClient, AuthError, pickSecurity, SEC };
+module.exports = { RfbClient, AuthError, pickSecurity, SEC, QUALITY, encodingList };
 

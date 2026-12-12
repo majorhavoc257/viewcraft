@@ -50,7 +50,7 @@
     el.hidden = false;
   }
 
-  const SECURITY_LABEL = { none: 'No password', vnc: 'VNC password', ard: 'Mac login', tls: 'Encrypted', 'tls+vnc': 'Encrypted', 'tls+plain': 'Encrypted', plain: 'Not encrypted' };
+  const SECURITY_LABEL = { none: 'No password', vnc: 'VNC password', ard: 'Mac login', tls: 'Encrypted', 'tls+vnc': 'Encrypted', 'tls+plain': 'Encrypted', plain: 'Not encrypted', ra2: 'Encrypted', ra2ne: 'Encrypted login', anon: 'Encrypted', 'anon+vnc': 'Encrypted', 'anon+plain': 'Encrypted' };
 
   async function connect(e, authError) {
     if (e) e.preventDefault();
@@ -263,12 +263,22 @@
     loadSaved();
   }
 
+  // Updates are applied strictly in order; JPEG rectangles decode asynchronously, so they queue.
+  S.queue = Promise.resolve();
   function applyOps(ops) {
+    S.queue = S.queue.then(() => drawOps(ops)).catch((e) => console.error(e));
+  }
+
+  async function drawOps(ops) {
     if (!ctx) return;
     for (const op of ops) {
       if (op.t === 'img') {
         const data = new Uint8ClampedArray(op.data.buffer, op.data.byteOffset, op.data.byteLength);
         ctx.putImageData(new ImageData(data, op.w, op.h), op.x, op.y);
+      } else if (op.t === 'jpeg') {
+        const bmp = await createImageBitmap(new Blob([op.data], { type: 'image/jpeg' }));
+        ctx.drawImage(bmp, op.x, op.y, op.w, op.h);
+        bmp.close();
       } else if (op.t === 'copy') {
         ctx.drawImage(canvas(), op.sx, op.sy, op.w, op.h, op.x, op.y, op.w, op.h);
       } else if (op.t === 'resize') {

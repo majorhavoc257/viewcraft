@@ -191,13 +191,14 @@ handle('vnc:connect', async ({ address, authError, reconnect }) => {
     if (!known || known === fingerprint) return true;
     return askConfirm({
       title: "This computer's identity changed",
-      message: `${host} is showing a different security certificate than last time. That's expected if its VNC server was reinstalled, but it can also mean someone is intercepting the connection. Only continue if you know why it changed.`,
+      message: `${host} is showing a different security key than last time. That's expected if its VNC server was reinstalled, but it can also mean someone is intercepting the connection. Only continue if you know why it changed.`,
       yes: 'Connect anyway',
       no: 'Cancel',
       danger: true,
     });
   };
-  const client = new RfbClient({ host, port, getCredentials, checkCertificate });
+  const quality = (connections.findByAddress(address) || {}).quality || 'balanced';
+  const client = new RfbClient({ host, port, getCredentials, checkCertificate, quality });
   session = client;
   client.on('update', (ops) => client === session && send('vnc:update', ops));
   client.on('cursor', (c) => client === session && send('vnc:cursor', c));

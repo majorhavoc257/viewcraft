@@ -56,7 +56,7 @@ class Connections {
     const list = this.all();
     const c = list.find((x) => x.id === id);
     if (!c) throw new Error('That computer is no longer saved.');
-    for (const k of ['name', 'address', 'username', 'scale']) if (patch[k] !== undefined) c[k] = String(patch[k]).trim();
+    for (const k of ['name', 'address', 'username', 'scale', 'quality', 'viewOnly']) if (patch[k] !== undefined) c[k] = String(patch[k]).trim();
     if (patch.forgetPassword) delete c.secret;
     this.save(list);
     return this.list();
