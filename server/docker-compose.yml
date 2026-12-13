@@ -1,0 +1,55 @@
+# ViewCraft remote desktop: signaling + TURN, for Unraid (Compose Manager plugin) or any Docker host.
+#   cp .env.example .env   # fill it in
+#   docker compose up -d
+# See the "Remote desktop server (Unraid)" section of the README.
+name: viewcraft
+
+services:
+  signaling:
+    image: ghcr.io/majorhavoc257/viewcraft-signaling:latest
+    # Or build from this folder instead of pulling:
+    # build: .
+    container_name: viewcraft-signaling
+    restart: unless-stopped
+    ports:
+      - "${SIGNALING_PORT:-8787}:8080"
+    environment:
+      ENROLL_TOKEN: ${ENROLL_TOKEN:-}
+      TURN_SECRET: ${TURN_SECRET:?set TURN_SECRET in .env}
+      TURN_URLS: turn:${TURN_HOST}:3478?transport=udp,turn:${TURN_HOST}:3478?transport=tcp,turns:${TURN_HOST}:5349?transport=tcp
+      TURN_TTL: "600"
+      TRUST_PROXY: "true"
+    volumes:
+      - ${APPDATA:-/mnt/user/appdata/viewcraft}/signaling:/data
+
+  turn:
+    image: coturn/coturn:4
+    container_name: viewcraft-turn
+    restart: unless-stopped
+    # Host networking: coturn needs a range of UDP ports and to see real client addresses.
+    network_mode: host
+    volumes:
+      - ${TURN_CERTS:-/mnt/user/appdata/viewcraft/certs}:/certs:ro
+    # coturn's image runs each argument through the shell once, so $(detect-external-ip) finds
+    # your public IP at start (it changes on most home connections; restart the container after it does).
+    command:
+      - -n
+      - --log-file=stdout
+      - --realm=${TURN_HOST}
+      - --use-auth-secret
+      - --static-auth-secret=${TURN_SECRET}
+      - --listening-port=3478
+      - --tls-listening-port=5349
+      - --min-port=49160
+      - --max-port=49200
+      - --external-ip=$$(detect-external-ip)/${LAN_IP:?set LAN_IP in .env}
+      - --cert=/certs/fullchain.pem
+      - --pkey=/certs/privkey.pem
+      - --fingerprint
+      - --no-multicast-peers
+      - --denied-peer-ip=0.0.0.0-0.255.255.255
+      - --denied-peer-ip=100.64.0.0-100.127.255.255
+      - --denied-peer-ip=169.254.0.0-169.254.255.255
+      - --total-quota=50
+      - --user-quota=12
+      - --stale-nonce=600

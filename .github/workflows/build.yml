@@ -3,8 +3,9 @@ name: Build ViewCraft (Windows)
 on:
   push:
     branches: [main]
-    paths-ignore: ['**.md']
+    paths-ignore: ['**.md', 'server/**', '.github/workflows/signaling.yml']
   pull_request:
+    paths-ignore: ['server/**', '.github/workflows/signaling.yml']
   workflow_dispatch:
 
 permissions:
