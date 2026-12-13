@@ -72,6 +72,9 @@ jobs:
             dist/*.exe.blockmap
             dist/latest.yml
           if-no-files-found: error
+          # Releases keep the installers; the artifact only has to outlive the publish job.
+          # Short retention keeps the account under GitHub's artifact storage quota.
+          retention-days: 1
 
   publish:
     needs: windows
