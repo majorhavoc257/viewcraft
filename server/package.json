@@ -1,0 +1,18 @@
+{
+  "name": "viewcraft-signaling",
+  "version": "1.0.0",
+  "description": "ViewCraft signaling server: finds remote desktops by ID and passes WebRTC setup messages between them",
+  "main": "src/index.js",
+  "private": true,
+  "license": "UNLICENSED",
+  "engines": {
+    "node": ">=22.13"
+  },
+  "scripts": {
+    "start": "node --disable-warning=ExperimentalWarning src/index.js",
+    "test": "node --disable-warning=ExperimentalWarning --test \"test/*.test.js\""
+  },
+  "dependencies": {
+    "ws": "^8.18.3"
+  }
+}
