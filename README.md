@@ -52,6 +52,48 @@ A simple VNC viewer for Windows, in the same style as ZipCraft. It connects to a
 | `mac.local::5900` | exactly port 5900 |
 | `[fe80::1]:1` | IPv6, display 1 |
 
+## Remote desktop server (Unraid)
+
+Remote desktop by ID (coming in the next versions) needs two small containers on your server. Neither one sees
+your screen: video, mouse, keyboard and files go straight between the two PCs, end-to-end encrypted.
+
+- **Signaling** (`server/`, image `ghcr.io/majorhavoc257/viewcraft-signaling`): knows which PCs are online and
+  passes connection setup messages between them. Keeps device IDs and public keys in SQLite.
+- **TURN** (`coturn/coturn`): relays the (still encrypted) traffic only when the two PCs can't reach each other directly.
+
+### Set up
+
+1. Install the **Docker Compose Manager** plugin from Community Applications.
+2. Copy `server/docker-compose.yml` and `server/.env.example` to a new compose stack and save the example as `.env`. Fill in:
+   - `TURN_HOST`: your home's name on the internet (a domain or dynamic DNS name pointing at your router).
+   - `TURN_SECRET`: a long random string of letters and digits (`openssl rand -hex 32`).
+   - `LAN_IP`: the Unraid server's address on your network.
+   - `ENROLL_TOKEN`: optional. Leave it empty and the signaling log prints one on first start.
+3. Start the stack.
+4. Point your reverse proxy (Nginx Proxy Manager, SWAG) or a Cloudflare Tunnel at `http://<unraid>:8787` with
+   **WebSockets turned on**, for example `https://viewcraft.example.com`. Opening that address shows the health page.
+5. On the router, forward to the Unraid server: **3478 UDP and TCP**, **5349 TCP** (optional, TURN over TLS) and
+   **49160-49200 UDP**. TURN can't go through Cloudflare. If your router can't forward UDP, run the `turn` service
+   on a small cloud VPS instead, with the same secret.
+6. Optional TURN over TLS: put `fullchain.pem` and `privkey.pem` for `TURN_HOST` in `/mnt/user/appdata/viewcraft/certs`
+   (copy them from your reverse proxy). Without them coturn just skips port 5349.
+
+The health page (`/`, or JSON at `/health`) shows PCs online and registered, whether new PCs can enroll and whether
+coturn answers. `/health` returns 503 when TURN stops answering, so you can point an uptime monitor at it.
+
+Manage PCs from the Unraid terminal:
+
+```
+docker exec viewcraft-signaling node src/cli.js list
+docker exec viewcraft-signaling node src/cli.js remove 123456789
+docker exec viewcraft-signaling node src/cli.js enroll-code
+```
+
+The image is built and pushed to GHCR by the **Signaling server** workflow on every push to `main` that touches
+`server/`. This repo is private, so the package starts private too: either make the package public under your
+GitHub profile's **Packages**, or run `docker login ghcr.io` on Unraid with a token that has `read:packages`.
+To build on Unraid instead, swap `image:` for `build: .` in the compose file. The protocol is in `server/PROTOCOL.md`.
+
 ## Develop
 
 ```
@@ -91,4 +133,5 @@ Unsigned builds work but show a SmartScreen warning. The build signs automatical
 - `src/main/vnc/` — the RFB client: `client.js` (protocol), `decoders.js`, `tight.js`, `auth.js`, `des.js`,
   `ra2.js` + `eax.js` (RSA-AES), `anontls.js` (anonymous TLS).
 - `src/preload.js` — the small `window.api` bridge.
+- `server/` — the signaling server for remote desktop (Node, WebSocket, SQLite) and the Unraid compose file.
 - `src/renderer/` — the UI. `styles.css` uses ZipCraft's colours, fonts and components.
