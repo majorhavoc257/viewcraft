@@ -1,5 +1,5 @@
 'use strict';
-const { app, BrowserWindow, ipcMain, nativeTheme, nativeImage, safeStorage, dialog, shell } = require('electron');
+const { app, BrowserWindow, ipcMain, nativeTheme, nativeImage, safeStorage, dialog, shell, clipboard } = require('electron');
 const fs = require('fs');
 const extras = require('./extras');
 const path = require('path');
@@ -229,6 +229,13 @@ app.whenReady().then(() => {
   sessions = new Sessions({
     send,
     handle,
+    on: (channel, fn) => ipcMain.on(channel, (_e, payload) => fn(payload || {})),
+    clipboard,
+    downloads: () => app.getPath('downloads'),
+    pickFiles: async () => {
+      const r = await dialog.showOpenDialog({ properties: ['openFile', 'multiSelections'] });
+      return r.canceled ? null : r.filePaths;
+    },
     connections,
     settings,
     setTitle: (t) => mainWindow && mainWindow.setTitle(t),

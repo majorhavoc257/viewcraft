@@ -47,7 +47,7 @@
     // Lifecycle
     // ---------------------------------------------------------------------
     async connect(authError) {
-      const info = await api.call('vnc:connect', { sid: this.sid, address: this.address, authError, reconnect: !!this.reconnecting });
+      const info = await api.call('session:connect', { sid: this.sid, address: this.address, authError, reconnect: !!this.reconnecting });
       this.start(info);
       return info;
     }
