@@ -84,6 +84,10 @@ Unsigned builds work but show a SmartScreen warning. The build signs automatical
 ## Layout
 
 - `src/main/` — Electron main process: window, settings, networking.
+- `src/main/sessions.js` — open tabs: routes IPC (`session:*` channels) to a session object, whatever its kind.
+- `src/main/session/` — session kinds behind one interface (`base.js`: connect, pointer, key, clipboard, quality,
+  stats, files, close). `vnc.js` wraps the RFB client with logins, certificate checks and SSH; `index.js` picks the
+  kind from the saved computer (VNC when unset). Remote ID over WebRTC plugs in here next.
 - `src/main/vnc/` — the RFB client: `client.js` (protocol), `decoders.js`, `tight.js`, `auth.js`, `des.js`,
   `ra2.js` + `eax.js` (RSA-AES), `anontls.js` (anonymous TLS).
 - `src/preload.js` — the small `window.api` bridge.

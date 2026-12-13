@@ -1,45 +1,44 @@
 'use strict';
-// Open VNC connections, one per tab. The renderer names each with a session id (sid).
+// Open remote sessions, one per tab, whatever their kind (see ./session/). The renderer names each with a
+// session id (sid). Protocol details live in the session classes; this file routes IPC to them.
 const fs = require('fs');
 const path = require('path');
-const { ipcMain, clipboard, app, dialog, shell } = require('electron');
-const { Tunnel } = require('./ssh');
-const { uniquePath } = require('./extras');
-const { parseAddress } = require('./address');
-const { RfbClient } = require('./vnc/client');
+const { sessionClass } = require('./session');
 
 class Sessions {
-  // ctx: { send(channel, payload), handle(channel, fn), connections, settings, setTitle(text), isFocused(),
-  //        tunnel(connection) -> Promise<stream factory or null> }
+  // ctx: { send(channel, payload), handle(channel, fn), on(channel, fn) (one-way messages), connections, settings,
+  //        setTitle(text), isFocused(), clipboard: { readText(), writeText(text) },
+  //        downloads() -> folder, pickFiles() -> paths or null, createClient? (tests) }
   constructor(ctx) {
     this.ctx = ctx;
-    this.map = new Map(); // sid -> { client, address, statsTimer, lastBytes, ... }
+    this.map = new Map(); // sid -> { session, address, statsTimer, lastBytes, ... }
     this.pending = new Map(); // question id -> { resolve, reject }
     this.seq = 0;
     this.loginCache = new Map(); // address -> last login that worked, in memory only (for reconnects)
     this.active = null; // sid of the tab in front
     this.lastClip = null;
     this.clipTimer = setInterval(() => ctx.isFocused() && this.syncClipboard(), 800);
+    if (this.clipTimer.unref) this.clipTimer.unref();
     this.register();
   }
 
   register() {
-    const { handle } = this.ctx;
-    handle('vnc:connect', (args) => this.connect(args));
-    handle('vnc:disconnect', ({ sid }) => this.end(sid));
-    handle('vnc:activate', ({ sid }) => this.activate(sid));
-    handle('vnc:quality', ({ sid, preset }) => {
+    const { handle, on } = this.ctx;
+    handle('session:connect', (args) => this.connect(args));
+    handle('session:disconnect', ({ sid }) => this.end(sid));
+    handle('session:activate', ({ sid }) => this.activate(sid));
+    handle('session:quality', ({ sid, preset }) => {
       const s = this.map.get(sid);
-      if (s) s.client.setQuality(preset);
+      if (s) s.session.setQuality(preset);
       if (s && s.connectionId) this.ctx.connections.update(s.connectionId, { quality: preset });
       return preset;
     });
-    handle('vnc:refresh', ({ sid }) => {
+    handle('session:refresh', ({ sid }) => {
       const s = this.map.get(sid);
-      if (s) s.client.requestUpdate(false);
+      if (s) s.session.refresh();
       return true;
     });
-    handle('vnc:credentials-reply', ({ id, cancel, username, password, remember }) => {
+    handle('session:credentials-reply', ({ id, cancel, username, password, remember }) => {
       const p = this.pending.get(id);
       if (!p) return false;
       this.pending.delete(id);
@@ -47,18 +46,18 @@ class Sessions {
       else p.resolve({ username: username || '', password: password || '', remember: !!remember });
       return true;
     });
-    handle('vnc:confirm-reply', ({ id, yes }) => {
+    handle('session:confirm-reply', ({ id, yes }) => {
       const p = this.pending.get(id);
       if (!p) return false;
       this.pending.delete(id);
       p.resolve(!!yes);
       return true;
     });
-    // ---- Files over SFTP, for computers reached through SSH ----
+    // ---- Files over SFTP (VNC computers reached through SSH) ----
     const sftpFor = async (sid) => {
       const s = this.map.get(sid);
-      if (!s || !s.tunnel) throw new Error('File transfer needs the computer to be set up to connect through SSH. Edit it on the home screen.');
-      return s.tunnel.sftp();
+      if (!s) throw new Error('Not connected.');
+      return s.session.files();
     };
     const call = (sftp, fn, ...args) => new Promise((resolve, reject) => sftp[fn](...args, (err, v) => (err ? reject(err) : resolve(v))));
     const home = async (sftp) => call(sftp, 'realpath', '.');
@@ -75,7 +74,7 @@ class Sessions {
     handle('files:download', async ({ sid, path: remote }) => {
       const sftp = await sftpFor(sid);
       const base = path.posix.basename(remote);
-      const dl = app.getPath('downloads');
+      const dl = this.ctx.downloads();
       let local = path.join(dl, base);
       const ext = path.extname(base);
       for (let i = 2; fs.existsSync(local); i++) local = path.join(dl, `${base.slice(0, base.length - ext.length)} (${i})${ext}`);
@@ -96,141 +95,89 @@ class Sessions {
       return { dir: target };
     });
     handle('files:pick', async () => {
-      const r = await dialog.showOpenDialog({ properties: ['openFile', 'multiSelections'] });
-      return r.canceled ? null : r.filePaths;
+      return this.ctx.pickFiles();
     });
 
-    ipcMain.on('vnc:pointer', (_e, { sid, mask, x, y }) => {
+    on('session:pointer', ({ sid, mask, x, y }) => {
       const s = this.map.get(sid);
-      if (s) s.client.pointer(mask, x, y);
+      if (s) s.session.pointer(mask, x, y);
     });
-    ipcMain.on('vnc:key', (_e, { sid, down, keysym }) => {
+    on('session:key', ({ sid, down, keysym }) => {
       const s = this.map.get(sid);
-      if (s) s.client.key(down, keysym);
+      if (s) s.session.key(down, keysym);
     });
   }
 
   ask(channel, req) {
     return new Promise((resolve, reject) => {
       const id = ++this.seq;
-      this.pending.set(id, { resolve, reject: channel === 'vnc:confirm' ? () => resolve(false) : reject });
+      this.pending.set(id, { resolve, reject: channel === 'session:confirm' ? () => resolve(false) : reject });
       this.ctx.send(channel, { id, ...req });
     });
   }
 
-  async connect({ sid, address, authError, reconnect }) {
+  // Which kind of session a tab opens: the saved computer's kind, else what the renderer asked for, else VNC.
+  kindFor(address, kind) {
+    const saved = this.ctx.connections.findByAddress(address);
+    return (saved && saved.kind) || kind || 'vnc';
+  }
+
+  async connect({ sid, address, kind, authError, reconnect }) {
     const { connections, settings, send } = this.ctx;
     address = String(address || '').trim();
-    const { host, port } = parseAddress(address);
     this.end(sid);
-    const saved0 = connections.findByAddress(address) || {};
-
-    // Saved password first (once); reconnects reuse the login that just worked; otherwise ask.
-    let used = null;
-    const getCredentials = async (req) => {
-      if (!used && reconnect && this.loginCache.has(address)) {
-        used = { ...this.loginCache.get(address) };
-        return used;
-      }
-      const saved = !used && !authError ? await connections.credentials(address) : null;
-      used = saved ? { ...saved, fromSaved: true } : await this.ask('vnc:credentials', { sid, ...req, error: authError || '' });
-      return used;
-    };
-    // Encrypted servers: remember the certificate or key the first time, warn if it changes.
-    const checkCertificate = async (fingerprint) => {
-      const known = (connections.findByAddress(address) || {}).certFingerprint;
-      if (!known || known === fingerprint) return true;
-      return this.ask('vnc:confirm', {
-        sid,
-        title: "This computer's identity changed",
-        message: `${host} is showing a different security key than last time. That's expected if its VNC server was reinstalled, but it can also mean someone is intercepting the connection. Only continue if you know why it changed.`,
-        yes: 'Connect anyway',
-        no: 'Cancel',
-        danger: true,
-      });
-    };
-
-    // Through SSH when the computer is set up for it.
-    let tunnel = null;
-    if (saved0.ssh && saved0.ssh.host) {
-      tunnel = new Tunnel(saved0, { host, port }, (req) => this.ask('vnc:credentials', { sid, ...req }), (fp) => connections.setField(saved0.id, 'sshHostKey', fp));
-    }
-    const connectStream = tunnel ? () => tunnel.stream() : null;
-    const client = new RfbClient({ host, port, getCredentials, checkCertificate, quality: saved0.quality || 'balanced', connectStream });
-    const s = { sid, client, address, lastBytes: 0, tunnel };
+    const Kind = sessionClass(this.kindFor(address, kind));
+    const session = new Kind({
+      sid,
+      address,
+      authError,
+      reconnect,
+      connections,
+      ask: (channel, req) => this.ask(channel, req),
+      loginCache: this.loginCache,
+      createClient: this.ctx.createClient,
+    });
+    const s = { sid, session, address, lastBytes: 0 };
     this.map.set(sid, s);
     const live = () => this.map.get(sid) === s;
-    client.on('update', (ops) => live() && send('vnc:update', { sid, ops }));
-    client.on('cursor', (c) => live() && send('vnc:cursor', { sid, ...c }));
-    client.on('screens', (screens) => live() && send('vnc:screens', { sid, screens }));
-    client.on('bell', () => live() && send('vnc:bell', { sid }));
-    client.on('rtt', (ms) => {
-      s.rtt = ms;
-    });
-    client.on('clipboard', (text) => {
+    session.on('update', (ops) => live() && send('session:update', { sid, ops }));
+    session.on('cursor', (c) => live() && send('session:cursor', { sid, ...c }));
+    session.on('screens', (screens) => live() && send('session:screens', { sid, screens }));
+    session.on('bell', () => live() && send('session:bell', { sid }));
+    session.on('clipboard', (text) => {
       if (!live()) return;
       this.lastClip = text;
-      clipboard.writeText(text).catch(() => {});
+      Promise.resolve(this.ctx.clipboard.writeText(text)).catch(() => {});
     });
-    client.on('closed', (reason) => {
+    session.on('closed', (reason) => {
       if (!live()) return;
       this.cleanup(s);
-      send('vnc:closed', { sid, reason });
+      send('session:closed', { sid, reason });
     });
 
     try {
-      const info = await client.connect();
+      const info = await session.connect();
       if (!live()) {
-        client.close();
+        session.close();
         throw Object.assign(new Error('Cancelled.'), { code: 'CANCELLED' });
       }
       settings.set({ lastHost: address });
-      const id = await connections.remember({
-        address,
-        name: info.name,
-        username: used && used.username,
-        password: used && used.password,
-        rememberPassword: !!(used && used.remember),
-        certFingerprint: info.certFingerprint,
-      });
-      if (used) this.loginCache.set(address, { username: used.username, password: used.password });
-      const saved = connections.find(id);
-      s.connectionId = id;
-      s.title = saved.name || info.name || host;
+      s.connectionId = info.id;
+      s.title = info.title;
       s.statsTimer = setInterval(() => this.stats(s), 1000);
       this.activate(sid);
-      const { certFingerprint, ...pub } = info;
-      return {
-        ...pub,
-        sid,
-        host,
-        port,
-        address,
-        id,
-        title: s.title,
-        scale: saved.scale || 'fit',
-        quality: saved.quality || 'balanced',
-        viewOnly: !!saved.viewOnly,
-        screen: saved.screen || 'all',
-        ssh: !!tunnel,
-      };
+      return { ...info, sid };
     } catch (e) {
       if (live()) this.cleanup(s);
-      if (e.code === 'AUTH_FAILED' && used && used.fromSaved) {
-        connections.forgetPassword(address);
-        e.message = "The saved password didn't work. Type it again.";
-      }
       throw e;
     }
   }
 
   stats(s) {
-    const bytes = s.client.bytesIn();
-    const kbps = Math.max(0, Math.round(((bytes - s.lastBytes) * 8) / 1000));
-    s.lastBytes = bytes;
-    s.tick = (s.tick || 0) + 1;
-    if (s.tick % 2 === 0) s.client.ping();
-    this.ctx.send('vnc:stats', { sid: s.sid, kbps, rtt: s.client.fenceSupported ? s.rtt ?? null : null });
+    const { bytesIn, rtt } = s.session.stats();
+    const kbps = Math.max(0, Math.round(((bytesIn - s.lastBytes) * 8) / 1000));
+    s.lastBytes = bytesIn;
+    this.ctx.send('session:stats', { sid: s.sid, kbps, rtt: rtt ?? null });
   }
 
   activate(sid) {
@@ -245,30 +192,33 @@ class Sessions {
   async syncClipboard() {
     const s = this.map.get(this.active);
     if (!s) return;
-    const text = await clipboard.readText().catch(() => '');
+    const text = await Promise.resolve(this.ctx.clipboard.readText()).catch(() => '');
     if (text === this.lastClip || this.map.get(this.active) !== s) return;
     this.lastClip = text;
-    s.client.clipboard(text);
+    s.session.clipboard(text);
   }
 
   cleanup(s) {
     clearInterval(s.statsTimer);
-    if (s.tunnel) s.tunnel.close();
     if (this.map.get(s.sid) === s) this.map.delete(s.sid);
     if (this.active === s.sid) this.activate(null);
+    s.session.removeAllListeners();
+    s.session.close();
   }
 
   end(sid) {
     const s = this.map.get(sid);
-    if (!s) return true;
-    this.cleanup(s);
-    s.client.removeAllListeners();
-    s.client.close();
+    if (s) this.cleanup(s);
     return true;
   }
 
   endAll() {
     for (const sid of [...this.map.keys()]) this.end(sid);
+  }
+
+  dispose() {
+    this.endAll();
+    clearInterval(this.clipTimer);
   }
 }
 

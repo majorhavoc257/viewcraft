@@ -120,7 +120,7 @@
       loadSaved();
       $('address').focus();
     }
-    api.call('vnc:activate', { sid: s ? s.sid : null });
+    api.call('session:activate', { sid: s ? s.sid : null });
     renderTabs();
   }
 
@@ -221,7 +221,7 @@
   async function closeSession(s, reason) {
     if (s.recording) await stopRecording(s);
     saveThumb(s);
-    await api.call('vnc:disconnect', { sid: s.sid });
+    await api.call('session:disconnect', { sid: s.sid });
     const i = S.sessions.indexOf(s);
     if (i >= 0) S.sessions.splice(i, 1);
     s.destroy();
@@ -255,12 +255,12 @@
       if (s.reconnecting !== attempt) return;
       try {
         await s.connect();
-        if (s.reconnecting !== attempt) return api.call('vnc:disconnect', { sid: s.sid });
+        if (s.reconnecting !== attempt) return api.call('session:disconnect', { sid: s.sid });
         s.reconnecting = null;
         s.showLost(null);
         renderTabs();
         if (S.active === s) {
-          api.call('vnc:activate', { sid: s.sid });
+          api.call('session:activate', { sid: s.sid });
           syncToolbar();
         }
         toast(`Reconnected to ${s.title}.`, 'ok');
@@ -313,7 +313,7 @@
   async function answerLogin(cancel) {
     const req = S.login;
     if (!req) return;
-    await api.call('vnc:credentials-reply', { id: req.id, cancel, username: $('loginUser').value, password: $('loginPass').value, remember: $('loginRemember').checked });
+    await api.call('session:credentials-reply', { id: req.id, cancel, username: $('loginUser').value, password: $('loginPass').value, remember: $('loginRemember').checked });
     $('loginPass').value = '';
     nextLogin();
   }
@@ -335,7 +335,7 @@
     const id = S.confirmId;
     S.confirmId = null;
     $('confirmBackdrop').hidden = true;
-    api.call('vnc:confirm-reply', { id, yes });
+    api.call('session:confirm-reply', { id, yes });
   }
 
   // ---------------------------------------------------------------------------
@@ -478,7 +478,7 @@
     const s = S.active;
     if (!s) return;
     s.info.quality = preset;
-    api.call('vnc:quality', { sid: s.sid, preset });
+    api.call('session:quality', { sid: s.sid, preset });
   }
 
   function screensMenu(anchor) {
