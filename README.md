@@ -181,8 +181,9 @@ npm run icons    # redraw the app icon
 npm run dist     # build the Windows installer into dist/
 ```
 
-Every push to `main` builds the installer on GitHub Actions (the run's **ViewCraft-Setup** artifact).
-To publish a release, bump `version` in `package.json` and push to `main`: the build publishes the installer as release `vX.Y.Z` when that release doesn't exist yet.
+Every push to `main` builds the installer on GitHub Actions and, when the version in `package.json` has no release yet,
+publishes it straight to release `vX.Y.Z` (no artifact storage used). A manual run (**Run workflow**) keeps the
+installer as a 1-day **ViewCraft-Setup** artifact instead.
 
 ### Releases
 
