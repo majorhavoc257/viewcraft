@@ -187,6 +187,7 @@
 
   async function openComputer(address, kind = 'vnc') {
     address = String(address || '').trim();
+    if (kind === 'remote' && /^[\d\s-]+$/.test(address) && address.replace(/\D/g, '').length === 9) address = fmtId(address.replace(/\D/g, ''));
     if (!address) return $('address').focus();
     const existing = S.sessions.find((x) => x.address === address && x.kind === kind);
     if (existing) return activate(existing);
@@ -221,6 +222,7 @@
       }
     }
     setBusy(false);
+    $('result').hidden = true;
     S.connecting.delete(s.sid);
     S.sessions.push(s);
     s.thumbTimer = setInterval(() => saveThumb(s), 60000);
@@ -355,7 +357,7 @@
   // ---------------------------------------------------------------------------
   const KIND_TEXT = {
     vnc: { placeholder: 'raspberrypi.local or 192.168.1.20', hint: 'Add <b>:1</b> for display 1 (port 5901), or <b>::5905</b> for an exact port.', sub: 'Type the name or IP address of a computer running a VNC server, such as a Raspberry Pi, a Mac with Screen Sharing on, or a Windows PC.' },
-    remote: { placeholder: 'office-pc.local or 192.168.1.20', hint: 'The other PC needs ViewCraft open with <b>Share this PC</b> turned on. Someone there clicks Allow.', sub: 'Type the name or IP address of a PC on your network that runs ViewCraft with Share this PC turned on.' },
+    remote: { placeholder: '123 456 789 or 192.168.1.20', hint: 'The other PC needs ViewCraft open with <b>Share this PC</b> turned on. Someone there clicks Allow.', sub: 'Type the ID of a PC running ViewCraft (from anywhere, through your server), or its address on your home network.' },
   };
 
   function setConnectKind(kind) {
@@ -368,9 +370,19 @@
     if (S.settings.lastKind !== S.connectKind) api.call('settings:set', { lastKind: S.connectKind }).then((st) => (S.settings = st)).catch(() => {});
   }
 
+  const fmtId = (id) => String(id || '').replace(/^(\d{3})(\d{3})(\d{3})$/, '$1 $2 $3');
+
   function showHost(st) {
     if (!st) return;
     S.host = st;
+    const sv = st.server || { configured: false };
+    $('btnServer').innerHTML = `${icon('settings', 14)}${sv.configured ? 'Server' : 'Set up server'}`;
+    $('thisPcId').hidden = !sv.configured || !sv.id;
+    if (sv.id) {
+      const state = sv.state === 'online' ? 'online' : sv.state === 'error' ? 'error' : '';
+      const label = sv.state === 'online' ? (st.sharing ? 'online' : 'online, sharing off') : sv.state === 'error' ? 'offline' : 'connecting…';
+      $('thisPcId').innerHTML = `${esc(fmtId(sv.id))}<span class="muted"><span class="dot-state ${state}"></span>${label}</span>`;
+    }
     $('thisPcName').textContent = st.name;
     $('shareToggle').checked = st.sharing;
     $('thisPc').classList.toggle('sharing', st.sharing && st.listening);
@@ -381,11 +393,37 @@
     else line = `Others on your network connect to ${st.addresses.length ? st.addresses.map(esc).join(' or ') : 'this PC'}`;
     $('thisPcLine').innerHTML = st.sharing && st.listening && st.addresses.length ? `Others on your network connect to <b>${st.addresses.map(esc).join('</b> or <b>')}</b>` : esc(line);
     $('thisPcKey').textContent = `Key ${st.fingerprint}`;
-    $('thisPcWarn').hidden = !(st.sharing && st.control);
-    $('thisPcWarn').textContent = st.control || '';
+    const warn = (st.sharing && st.control) || (sv.configured && sv.state === 'error' ? `Server: ${sv.error}` : '');
+    $('thisPcWarn').hidden = !warn;
+    $('thisPcWarn').textContent = warn || '';
     const p = st.peer;
     $('thisPcPeer').hidden = !p;
     if (p) $('thisPcPeerText').textContent = p.state === 'connected' ? `${p.name} is connected` : `${p.name} is connecting…`;
+  }
+
+  function openServer() {
+    const sv = (S.host && S.host.server) || {};
+    $('serverIcon').innerHTML = icon('settings', 18);
+    $('serverUrl').value = sv.url ? sv.url.replace(/^wss:\/\//, '').replace(/\/$/, '') : '';
+    $('serverEnroll').value = '';
+    $('serverRelay').checked = !!sv.relayOnly;
+    $('serverError').hidden = !(sv.configured && sv.state === 'error');
+    $('serverError').textContent = sv.error || '';
+    $('serverBackdrop').hidden = false;
+    $('serverUrl').focus();
+  }
+
+  async function saveServer(e) {
+    e.preventDefault();
+    const enroll = $('serverEnroll').value.trim();
+    try {
+      showHost(await api.call('server:set', { url: $('serverUrl').value, enroll: enroll || undefined, relayOnly: $('serverRelay').checked }));
+      $('serverBackdrop').hidden = true;
+      toast($('serverUrl').value.trim() ? 'Connecting to your server…' : 'Server turned off.', 'ok');
+    } catch (err) {
+      $('serverError').hidden = false;
+      $('serverError').textContent = err.message;
+    }
   }
 
   // ---------------------------------------------------------------------------
@@ -718,7 +756,7 @@
   // Keyboard routing
   // ---------------------------------------------------------------------------
   function dialogOpen() {
-    return ['loginBackdrop', 'confirmBackdrop', 'editBackdrop', 'shortcutBackdrop', 'filesBackdrop'].some((id) => !$(id).hidden) || !!document.querySelector('.menu');
+    return ['loginBackdrop', 'confirmBackdrop', 'editBackdrop', 'shortcutBackdrop', 'filesBackdrop', 'serverBackdrop'].some((id) => !$(id).hidden) || !!document.querySelector('.menu');
   }
 
   function onKey(e) {
@@ -798,6 +836,10 @@
       e.target.disabled = false;
     });
     $('hostDisconnect').addEventListener('click', async () => showHost(await api.call('host:disconnect')));
+    $('btnServer').addEventListener('click', openServer);
+    $('serverForm').addEventListener('submit', saveServer);
+    $('serverCancel').addEventListener('click', () => ($('serverBackdrop').hidden = true));
+    $('serverBackdrop').addEventListener('keydown', (e) => e.key === 'Escape' && ($('serverBackdrop').hidden = true));
     api.onHostStatus(showHost);
     api.call('host:status').then(showHost).catch(() => {});
     api.onWaiting(({ sid, text }) => {

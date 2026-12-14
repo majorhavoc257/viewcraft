@@ -135,6 +135,7 @@ class Sessions {
       ask: (channel, req) => this.ask(channel, req),
       loginCache: this.loginCache,
       identity: this.ctx.identity,
+      signaling: this.ctx.signaling,
       createClient: this.ctx.createClient,
     });
     const s = { sid, session, address, lastBytes: 0 };

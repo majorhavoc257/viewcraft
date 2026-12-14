@@ -36,6 +36,7 @@
         <div class="this-pc-ic" id="thisPcIcon"></div>
         <div class="this-pc-main">
           <div class="this-pc-title"><span>This PC</span><span class="this-pc-name" id="thisPcName"></span></div>
+          <div class="this-pc-id" id="thisPcId" hidden></div>
           <div class="this-pc-line" id="thisPcLine"></div>
           <div class="this-pc-line warn" id="thisPcWarn" hidden></div>
           <div class="this-pc-peer" id="thisPcPeer" hidden><span class="dot"></span><span id="thisPcPeerText"></span><button class="btn small danger" id="hostDisconnect">Disconnect</button></div>
@@ -43,6 +44,7 @@
         <div class="this-pc-side">
           <label class="switch" title="Share this PC on your home network"><input type="checkbox" id="shareToggle" /><span class="track"></span><span class="switch-text">Share this PC</span></label>
           <span class="hint fp" id="thisPcKey"></span>
+          <button class="btn small" id="btnServer" type="button"></button>
         </div>
       </section>
       <section class="connect-card">
@@ -88,6 +90,23 @@
     <button class="btn small" id="fsKeys">Keys</button>
     <button class="btn small" id="fsExit"></button>
     <button class="btn small danger" id="fsDisconnect">Disconnect</button>
+  </div>
+
+  <div class="backdrop" id="serverBackdrop" hidden>
+    <form class="dialog" id="serverForm" autocomplete="off">
+      <div class="dialog-head"><div class="head-ic" id="serverIcon"></div><h3>Your ViewCraft server</h3></div>
+      <div class="dialog-body">
+        <p class="sub">The server on your Unraid box gives each PC an ID so you can connect from anywhere. It never sees the screen. See "Remote desktop server (Unraid)" in the README to set it up.</p>
+        <div class="field"><label for="serverUrl">Server address</label><input class="input" id="serverUrl" placeholder="viewcraft.example.com" spellcheck="false" /></div>
+        <div class="field"><label for="serverEnroll">Enrollment code</label><input class="input" id="serverEnroll" placeholder="from the server's log, only needed once per PC" spellcheck="false" /></div>
+        <label class="check"><input type="checkbox" id="serverRelay" /> Always go through my relay server (hides this PC's internet address from the other PC)</label>
+        <div class="login-error" id="serverError" hidden></div>
+      </div>
+      <div class="dialog-foot">
+        <button class="btn" type="button" id="serverCancel">Cancel</button>
+        <button class="btn primary" type="submit" id="serverSave">Save</button>
+      </div>
+    </form>
   </div>
 
   <div class="backdrop" id="editBackdrop" hidden>

@@ -42,6 +42,25 @@ A simple VNC viewer for Windows, in the same style as ZipCraft. It connects to a
 - Encodings: Tight (with JPEG), ZRLE, Hextile, RRE, CopyRect and Raw, plus the remote cursor shape and screen resizes.
 - Not yet: the two-step RSA-AES types (13, 133).
 
+## Connect from anywhere by ID
+
+With your ViewCraft server running (see "Remote desktop server (Unraid)" below):
+
+1. On each PC, click **Set up server** on the This PC card, enter the server address (for example
+   `viewcraft.example.com`) and, the first time, the enrollment code from the server's log. The PC gets a 9-digit ID
+   like **392 567 360**, shown on the card with an online dot.
+2. On the PC to reach, turn on **Share this PC**. On the other one, pick **ViewCraft PC** and type the ID.
+3. Someone at the shared PC clicks **Allow**, as on the home network.
+
+The two PCs connect directly when they can (**Direct** badge) and through your TURN server when they can't
+(**Relayed**, still end-to-end encrypted). "Always go through my relay server" in the server settings forces the relay
+and keeps each PC's internet address from the other. If the connection drops, ViewCraft reconnects by itself; the
+shared PC lets the same viewer back in within two minutes without asking again (not after either side disconnects).
+
+The server checks each PC's key when it signs in, and the PCs still check each other's keys and sign every setup
+message, so the server can't impersonate either PC. Setup messages are tunnelled through the server in the same signed
+protocol as on the home network (`src/main/rtc/lan.js`, `src/main/rtc/signaling.js`).
+
 ## Share this PC (home network)
 
 Two Windows PCs that both run ViewCraft can connect to each other directly, without a VNC server:
@@ -61,8 +80,7 @@ and every setup message is signed; the prompt shows the viewer's key, and the vi
 warns if it changes. Setup uses TCP port 5960 on the home network.
 
 For now: one viewer at a time, the main monitor only, ViewCraft has to be open on the shared PC, and Windows won't take
-input for programs running as administrator (UAC). Connecting from anywhere by ID, clipboard, files, monitor choice and
-unattended access come next.
+input for programs running as administrator (UAC). Clipboard, files, monitor choice and unattended access come next.
 
 ## Addresses
 

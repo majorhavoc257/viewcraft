@@ -32,6 +32,13 @@ Refusals come as `{"type":"error","code":...}` followed by close code 4000. Code
 candidates in `data` and signs them with its own key, so the other PC can check them against the key it
 paired with, even if the server were compromised.
 
+## How ViewCraft uses `signal`
+
+`data` is `{"ch":"<channel id>","open":1}` to open a channel, `{"ch","m":{...}}` for a message and
+`{"ch","close":"<reason>"}` to close it. Inside a channel the two PCs speak the same signed protocol as on the home
+network (`src/main/rtc/lan.js`: challenge, hello, welcome, accepted/denied, signed signal messages, bye). The host also
+checks that the key in `hello` is the `fromKey` the server verified.
+
 ## TURN credentials
 
 coturn's shared-secret mode: `username = "<expiry unix time>:<device id>"`,

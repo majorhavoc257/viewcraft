@@ -12,6 +12,7 @@ const { Identity } = require('./identity');
 const { HostService } = require('./host/service');
 const { createHostWindows } = require('./host/electron');
 const { createInjector } = require('./host/input');
+const { SignalingClient } = require('./rtc/signaling');
 
 let settings;
 let connections;
@@ -234,6 +235,7 @@ app.whenReady().then(async () => {
   };
   connections = new Connections(settings, vault);
   const identity = await new Identity(settings, vault).load();
+  const signaling = new SignalingClient({ identity, settings });
   nativeTheme.themeSource = settings.get('theme') || 'system';
   sessions = new Sessions({
     send,
@@ -248,14 +250,31 @@ app.whenReady().then(async () => {
     connections,
     settings,
     identity,
+    signaling,
     setTitle: (t) => mainWindow && mainWindow.setTitle(t),
     isFocused: () => !!(mainWindow && mainWindow.isFocused()),
   });
 
   // "Share this PC"
   const windows = createHostWindows({ icon: appIcon(), onDisconnectRequest: () => host && host.disconnect() });
-  host = new HostService({ identity, settings, injector: createInjector(), ...windows });
+  host = new HostService({
+    identity,
+    settings,
+    injector: createInjector(),
+    iceServers: () => signaling.iceServers(),
+    relayOnly: () => signaling.status().relayOnly,
+    serverStatus: () => signaling.status(),
+    ...windows,
+  });
   host.on('status', (st) => send('host:status', st));
+  // Your ViewCraft server: gives this PC an ID and brings in viewers from anywhere.
+  signaling.on('status', () => host.changed());
+  signaling.on('channel', (ch, from) => host.acceptChannel(ch, from));
+  handle('server:set', ({ url, enroll, relayOnly }) => {
+    signaling.configure({ url, enroll, relayOnly });
+    return host.status();
+  });
+  signaling.start();
   handle('host:status', () => host.status());
   handle('host:share', ({ on }) => host.setSharing(!!on));
   handle('host:disconnect', () => host.disconnect());
