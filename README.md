@@ -79,8 +79,19 @@ Each install has its own key pair (Ed25519, private key encrypted with DPAPI). B
 and every setup message is signed; the prompt shows the viewer's key, and the viewer remembers the shared PC's key and
 warns if it changes. Setup uses TCP port 5960 on the home network.
 
-For now: one viewer at a time, the main monitor only, ViewCraft has to be open on the shared PC, and Windows won't take
-input for programs running as administrator (UAC). Clipboard, files, monitor choice and unattended access come next.
+While connected to a ViewCraft PC:
+
+- **Clipboard**: text copied on either PC can be pasted on the other. What was on the shared PC's clipboard before you
+  connected stays there; only what's copied during the session comes across.
+- **Files**: the folder button browses the shared PC (starting in its user folder). Double-click a file to download it
+  to your Downloads folder; **Upload**, or drop files on the remote screen, to send them to the folder on show (the
+  Desktop if the dialog isn't open). Files go over the same encrypted WebRTC connection, in 64 KB pieces.
+- **Monitors**: with more than one monitor on the shared PC, the monitor button picks which one you see and control.
+- **Sound**: the speaker button plays what the shared PC is playing (Windows loopback capture). Off until you turn it on.
+- **Quality**: Best (up to 60 fps, 16 Mb/s), Balanced (30 fps, 8 Mb/s) or Fast (30 fps, 2.5 Mb/s, lower detail).
+
+For now: one viewer at a time, ViewCraft has to be open on the shared PC, and Windows won't take input for programs
+running as administrator (UAC). Unattended access comes next.
 
 ## Addresses
 
@@ -94,7 +105,7 @@ input for programs running as administrator (UAC). Clipboard, files, monitor cho
 
 ## Remote desktop server (Unraid)
 
-Remote desktop by ID (coming in the next versions) needs two small containers on your server. Neither one sees
+Remote desktop by ID needs two small containers on your server. Neither one sees
 your screen: video, mouse, keyboard and files go straight between the two PCs, end-to-end encrypted.
 
 - **Signaling** (`server/`, image `ghcr.io/majorhavoc257/viewcraft-signaling`): knows which PCs are online and
@@ -169,11 +180,12 @@ Unsigned builds work but show a SmartScreen warning. The build signs automatical
 - `src/main/sessions.js` — open tabs: routes IPC (`session:*` channels) to a session object, whatever its kind.
 - `src/main/session/` — session kinds behind one interface (`base.js`: connect, pointer, key, clipboard, quality,
   stats, files, close). `vnc.js` wraps the RFB client with logins, certificate checks and SSH; `index.js` picks the
-  kind from the saved computer (VNC when unset). Remote ID over WebRTC plugs in here next.
+  kind from the saved computer (VNC when unset).
 - `src/main/session/webrtc.js` — "ViewCraft PC" sessions: finds the PC, checks its key, waits for Allow, passes WebRTC
   setup between the renderer and the host (`src/main/rtc/lan.js` is the protocol, `src/main/identity.js` the key pair).
 - `src/main/host/` — Share this PC: `service.js` (listener, consent, input routing), `electron.js` (prompt and capture
-  windows), `input.js` + `keymap.js` (SendInput through koffi on Windows, XTEST on Linux for tests).
+  windows), `input.js` + `keymap.js` (SendInput through koffi on Windows, XTEST on Linux for tests), `files.js` (file
+  access for the connected viewer).
 - `src/renderer/host.*`, `consent.*` — the hidden capture page and the "wants to connect" prompt.
 - `src/main/vnc/` — the RFB client: `client.js` (protocol), `decoders.js`, `tight.js`, `auth.js`, `des.js`,
   `ra2.js` + `eax.js` (RSA-AES), `anontls.js` (anonymous TLS).

@@ -198,7 +198,10 @@ class HostService extends EventEmitter {
     capture.on('input', (m) => this.input(peer, m));
     capture.on('state', (state) => {
       if (this.peer !== peer) return;
-      if (state === 'connected') peer.state = 'connected';
+      if (state === 'connected') {
+        peer.state = 'connected';
+        this.watchClipboard(peer);
+      }
       if (state === 'failed' || state === 'closed') return this.endPeer('The connection was lost.', { grace: true });
       this.changed();
     });
@@ -220,7 +223,36 @@ class HostService extends EventEmitter {
       if (sym) inj.key(!!m.d, sym);
     } else if (m.t === 'release') {
       inj.releaseAll();
+    } else if (m.t === 'clip' && typeof m.text === 'string' && this.ctx.clipboard) {
+      const text = m.text.slice(0, 1024 * 1024);
+      peer.lastClip = text; // don't echo it straight back
+      Promise.resolve(this.ctx.clipboard.write(text)).catch(() => {});
+    } else if (m.t === 'screen' && peer.capture.switchScreen) {
+      peer.capture.switchScreen(Number(m.index) | 0);
     }
+  }
+
+  // Sends this PC's clipboard text to the viewer whenever it changes while they're connected.
+  watchClipboard(peer) {
+    const cb = this.ctx.clipboard;
+    if (!cb || peer.clipTimer) return;
+    const tick = async () => {
+      if (this.peer !== peer || !peer.capture) return;
+      let text = '';
+      try {
+        text = String((await cb.read()) || '');
+      } catch {
+        return;
+      }
+      if (peer.lastClip === undefined) peer.lastClip = text; // what was there before they connected stays private
+      else if (text && text !== peer.lastClip && text.length <= 1024 * 1024) {
+        peer.lastClip = text;
+        peer.capture.send?.({ t: 'clip', text });
+      }
+    };
+    peer.clipTimer = setInterval(tick, this.ctx.clipInterval ?? 800);
+    peer.clipTimer.unref?.();
+    tick();
   }
 
   // Ends the current viewer's session; reason goes to the viewer (null = they left).
@@ -231,6 +263,7 @@ class HostService extends EventEmitter {
     // Lost (not ended by either person) after it was up: let the same viewer straight back in for a while.
     if ((grace || (reason === null && !p.left)) && p.state === 'connected') this.recent = { publicKey: p.publicKey, until: Date.now() + 120000 };
     clearTimeout(p.consentTimer);
+    clearInterval(p.clipTimer);
     this.ctx.injector.releaseAll();
     if (p.capture) {
       p.capture.removeAllListeners();
