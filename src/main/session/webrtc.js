@@ -8,6 +8,7 @@ const { RemoteSession } = require('./base');
 const { verify, fingerprint } = require('../identity');
 const { PORT, VERSION, HELLO, WELCOME, nonce, SignalSigner } = require('../rtc/lan');
 const { parseId, formatId } = require('../rtc/signaling');
+const { answer } = require('../host/unattended');
 
 const err = (message, code) => Object.assign(new Error(message), code ? { code } : {});
 
@@ -111,6 +112,12 @@ class WebRtcSession extends RemoteSession {
         } catch {
           return fail(err('The other PC sent something unexpected.'));
         }
+        if (msg.type === 'denied' && msg.code === 'bad-password' && stage !== 'done') {
+          // Ask again (with the reason); a saved password that stopped working is forgotten.
+          if (this.pw && this.pw.fromSaved) await connections.forgetPassword(this.address, 'remote');
+          if (this.pw && this.opts.loginCache) this.opts.loginCache.delete(`remote:${this.address}`);
+          return fail(err(msg.reason || 'Wrong password.', 'AUTH_FAILED'));
+        }
         if (stage === 'challenge') {
           if (msg.type !== 'challenge' || typeof msg.nonce !== 'string' || !msg.publicKey) return fail(err("That isn't a ViewCraft PC."));
           if (msg.version !== VERSION) return fail(err('That PC runs a different version of ViewCraft. Update both to the latest version.'));
@@ -131,14 +138,22 @@ class WebRtcSession extends RemoteSession {
             });
             if (!go) return fail(err('Cancelled.', 'CANCELLED'));
           }
+          // Unattended access: answer with the password (saved, or asked for) instead of waiting for Allow.
+          let proof;
+          if (typeof msg.unattended === 'string' && msg.unattended) {
+            stage = 'password';
+            const pw = await this.unattendedPassword(hostName);
+            if (stage !== 'password') return; // closed while asking
+            if (pw) proof = await answer(pw.password, msg.unattended, msg.nonce, identity.publicKey);
+          }
           stage = 'welcome';
-          this.send({ type: 'hello', name: identity.name, publicKey: identity.publicKey, sig: identity.sign(HELLO + msg.nonce), nonce: myNonce });
+          this.send({ type: 'hello', name: identity.name, publicKey: identity.publicKey, sig: identity.sign(HELLO + msg.nonce), nonce: myNonce, proof });
           this.signer = new SignalSigner(identity, hostKey, `${msg.nonce}.${myNonce}`);
         } else if (stage === 'welcome') {
           if (msg.type === 'denied') return fail(err(msg.reason || 'The other PC said no.', 'DENIED'));
           if (msg.type !== 'welcome' || !verify(hostKey, WELCOME + myNonce, msg.sig)) return fail(err("The other PC's identity could not be checked."));
           stage = 'consent';
-          this.emit('waiting', `Waiting for someone at ${hostName} to allow the connection…`);
+          if (!this.pw) this.emit('waiting', `Waiting for someone at ${hostName} to allow the connection…`);
         } else if (stage === 'consent') {
           if (msg.type === 'denied') return fail(err(msg.reason || 'The other PC said no.', 'DENIED'));
           if (msg.type !== 'accepted') return;
@@ -164,9 +179,29 @@ class WebRtcSession extends RemoteSession {
     });
   }
 
+  // The saved unattended password for this PC, or one typed now; null = ask the person there instead.
+  async unattendedPassword(hostName) {
+    const { connections, ask, sid, authError } = this.opts;
+    const cache = this.opts.loginCache;
+    const cacheKey = `remote:${this.address}`;
+    if (this.opts.reconnect && cache && cache.has(cacheKey)) return (this.pw = { ...cache.get(cacheKey), fromCache: true });
+    const saved = authError ? null : await connections.credentials(this.address, 'remote');
+    if (saved && saved.password) return (this.pw = { password: saved.password, fromSaved: true });
+    try {
+      const r = await ask('session:credentials', { sid, host: hostName, kind: 'unattended', error: authError || '' });
+      if (!r.password) return null;
+      return (this.pw = { password: r.password, remember: !!r.remember });
+    } catch (e) {
+      if (e.code === 'CANCELLED') return null; // "Ask instead"
+      throw e;
+    }
+  }
+
   async connected(hostKey, hostName) {
     const { connections } = this.opts;
-    const id = await connections.remember({ address: this.address, name: hostName, kind: 'remote', hostKey });
+    const pw = this.pw && !this.pw.fromSaved && this.pw.remember ? { password: this.pw.password, rememberPassword: true } : {};
+    const id = await connections.remember({ address: this.address, name: hostName, kind: 'remote', hostKey, ...pw });
+    if (this.pw && this.opts.loginCache) this.opts.loginCache.set(`remote:${this.address}`, { password: this.pw.password });
     const saved = connections.find(id) || {};
     const sig = this.opts.signaling;
     const iceServers = sig ? await sig.iceServers() : [];

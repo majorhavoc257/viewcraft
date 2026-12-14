@@ -48,6 +48,8 @@ class HostService extends EventEmitter {
       control: this.ctx.injector.kind === 'none' ? this.ctx.injector.reason : '',
       peer: p && p.state !== 'asking' ? { name: p.name, fingerprint: p.fingerprint, address: p.address, state: p.state } : null,
       server: this.ctx.serverStatus ? this.ctx.serverStatus() : null,
+      unattended: !!(this.ctx.unattended && this.ctx.unattended.enabled),
+      startAtLogin: this.ctx.startAtLogin ? this.ctx.startAtLogin.get() : false,
     };
   }
 
@@ -141,7 +143,21 @@ class HostService extends EventEmitter {
           return ws.close(4000, 'busy');
         }
         const name = String(msg.name || 'Another PC').slice(0, 64);
-        peer = { ws, name, publicKey: msg.publicKey, fingerprint: fingerprint(msg.publicKey), address, state: 'asking' };
+        // Unattended access: the right password skips the Allow prompt (the "connected" bar still shows).
+        let unattended = false;
+        if (msg.proof && this.ctx.unattended) {
+          const r = this.ctx.unattended.check(msg.proof, myNonce, msg.publicKey);
+          if (r !== 'ok') {
+            this.send(ws, {
+              type: 'denied',
+              code: r === 'locked' ? 'locked' : 'bad-password',
+              reason: r === 'locked' ? 'Too many wrong passwords. Unattended access is paused for a few minutes; someone at the PC can still allow you.' : 'Wrong unattended access password.',
+            });
+            return ws.close(4000, 'bad-password');
+          }
+          unattended = true;
+        }
+        peer = { ws, name, publicKey: msg.publicKey, fingerprint: fingerprint(msg.publicKey), address, state: 'asking', unattended };
         peer.signer = new SignalSigner(id, msg.publicKey, `${myNonce}.${msg.nonce}`);
         this.peer = peer;
         this.consent(peer);
@@ -162,7 +178,8 @@ class HostService extends EventEmitter {
       clearTimeout(timer);
       if (peer && this.peer === peer) this.endPeer(null);
     });
-    this.send(ws, { type: 'challenge', nonce: myNonce, name: id.name, publicKey: id.publicKey, version: VERSION });
+    const salt = this.ctx.unattended && this.ctx.unattended.enabled && !this.ctx.unattended.locked() ? this.ctx.unattended.salt : undefined;
+    this.send(ws, { type: 'challenge', nonce: myNonce, name: id.name, publicKey: id.publicKey, version: VERSION, unattended: salt });
   }
 
   async consent(peer) {
@@ -171,7 +188,7 @@ class HostService extends EventEmitter {
     const back = this.recent && this.recent.publicKey === peer.publicKey && Date.now() < this.recent.until;
     this.recent = null;
     try {
-      ok = back || await Promise.race([
+      ok = back || peer.unattended || await Promise.race([
         this.ctx.askConsent({ name: peer.name, fingerprint: peer.fingerprint, address: peer.address }),
         new Promise((r) => (peer.consentTimer = setTimeout(() => r(false), CONSENT_TIMEOUT))),
       ]);

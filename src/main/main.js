@@ -1,5 +1,5 @@
 'use strict';
-const { app, BrowserWindow, ipcMain, nativeTheme, nativeImage, safeStorage, dialog, shell, clipboard } = require('electron');
+const { app, BrowserWindow, ipcMain, nativeTheme, nativeImage, safeStorage, dialog, shell, clipboard, Tray, Menu } = require('electron');
 const fs = require('fs');
 const extras = require('./extras');
 const path = require('path');
@@ -13,22 +13,74 @@ const { HostService } = require('./host/service');
 const { createHostWindows } = require('./host/electron');
 const { createInjector } = require('./host/input');
 const { SignalingClient } = require('./rtc/signaling');
+const { Unattended } = require('./host/unattended');
 
 let settings;
 let connections;
 let mainWindow = null;
 let sessions = null;
 let host = null;
+let tray = null;
+let quitting = false;
+// Started by Windows at sign-in (unattended access): stay in the tray until someone opens the window.
+const startHidden = process.argv.includes('--hidden');
+
+// With unattended access on, ViewCraft keeps running in the tray when its window is closed.
+function keepRunning() {
+  return !!(settings && settings.get('unattended') && settings.get('share'));
+}
+
+function updateTray() {
+  const want = keepRunning() || startHidden;
+  if (!want) {
+    if (tray) tray.destroy();
+    tray = null;
+    return;
+  }
+  if (!tray) {
+    tray = new Tray(appIcon());
+    tray.on('click', showMainWindow);
+  }
+  const st = host ? host.status() : {};
+  tray.setToolTip(st.peer ? `ViewCraft: ${st.peer.name} is connected` : 'ViewCraft: sharing this PC');
+  tray.setContextMenu(
+    Menu.buildFromTemplate([
+      { label: 'Open ViewCraft', click: showMainWindow },
+      ...(st.peer ? [{ label: `Disconnect ${st.peer.name}`, click: () => host.disconnect() }] : []),
+      { type: 'separator' },
+      { label: 'Quit ViewCraft', click: () => ((quitting = true), app.quit()) },
+    ]),
+  );
+}
+
+function showMainWindow() {
+  if (!mainWindow) return createMainWindow(true);
+  if (mainWindow.isMinimized()) mainWindow.restore();
+  mainWindow.show();
+  mainWindow.focus();
+}
+
+// "Start ViewCraft when I sign in to Windows" (Windows and macOS; a no-op elsewhere).
+const startAtLogin = {
+  get: () => {
+    try {
+      return !!app.getLoginItemSettings({ args: ['--hidden'] }).openAtLogin;
+    } catch {
+      return false;
+    }
+  },
+  set: (on) => {
+    try {
+      app.setLoginItemSettings({ openAtLogin: !!on, args: ['--hidden'] });
+    } catch {}
+  },
+};
 
 const gotLock = app.requestSingleInstanceLock();
 if (!gotLock) {
   app.quit();
 } else {
-  app.on('second-instance', () => {
-    if (!mainWindow) return;
-    if (mainWindow.isMinimized()) mainWindow.restore();
-    mainWindow.focus();
-  });
+  app.on('second-instance', () => showMainWindow());
 }
 
 function appIcon() {
@@ -41,7 +93,7 @@ function themeBackground() {
   return dark ? '#1a1c20' : '#f6f6f7';
 }
 
-function createMainWindow() {
+function createMainWindow(show = !startHidden) {
   const b = settings.get('bounds') || {};
   mainWindow = new BrowserWindow({
     width: b.width || 1100,
@@ -64,17 +116,21 @@ function createMainWindow() {
   });
   mainWindow.loadFile(path.join(__dirname, '..', 'renderer', 'index.html'));
   mainWindow.once('ready-to-show', () => {
+    if (!show) return;
     if (b.maximized) mainWindow.maximize();
     mainWindow.show();
   });
   mainWindow.on('close', () => {
-    if (mainWindow.isFullScreen()) return;
+    if (mainWindow.isFullScreen() || !mainWindow.isVisible()) return;
     settings.set({ bounds: { ...mainWindow.getNormalBounds(), maximized: mainWindow.isMaximized() } });
   });
   mainWindow.on('closed', () => {
     mainWindow = null;
-    // Helper windows (the sharing prompt and capture) would otherwise keep ViewCraft running unseen.
-    app.quit();
+    if (sessions) sessions.endAll();
+    // Unattended access keeps sharing from the tray; otherwise the helper windows (the sharing prompt and
+    // capture) would keep ViewCraft running unseen.
+    if (!keepRunning() || quitting) app.quit();
+    else updateTray();
   });
   mainWindow.on('enter-full-screen', () => send('window:fullscreen', true));
   mainWindow.on('leave-full-screen', () => send('window:fullscreen', false));
@@ -92,10 +148,17 @@ function handle(channel, fn) {
   });
 }
 
-handle('settings:get', () => settings.get());
+// The unattended key stays in the main process.
+const publicSettings = () => {
+  const { unattended, ...rest } = settings.get();
+  return rest;
+};
+handle('settings:get', () => publicSettings());
 handle('settings:set', (patch) => {
-  if (patch.theme) nativeTheme.themeSource = patch.theme;
-  return settings.set(patch);
+  const { unattended, share, ...safe } = patch || {};
+  if (safe.theme) nativeTheme.themeSource = safe.theme;
+  settings.set(safe);
+  return publicSettings();
 });
 handle('app:info', () => ({ version: app.getVersion(), dark: nativeTheme.shouldUseDarkColors }));
 
@@ -256,18 +319,24 @@ app.whenReady().then(async () => {
   });
 
   // "Share this PC"
+  const unattended = new Unattended(settings);
   const windows = createHostWindows({ icon: appIcon(), onDisconnectRequest: () => host && host.disconnect() });
   host = new HostService({
     identity,
     settings,
     injector: createInjector(),
+    unattended,
+    startAtLogin,
     clipboard: { read: () => clipboard.readText(), write: (t) => clipboard.writeText(t) },
     iceServers: () => signaling.iceServers(),
     relayOnly: () => signaling.status().relayOnly,
     serverStatus: () => signaling.status(),
     ...windows,
   });
-  host.on('status', (st) => send('host:status', st));
+  host.on('status', (st) => {
+    send('host:status', st);
+    updateTray();
+  });
   // Your ViewCraft server: gives this PC an ID and brings in viewers from anywhere.
   signaling.on('status', () => host.changed());
   signaling.on('channel', (ch, from) => host.acceptChannel(ch, from));
@@ -283,18 +352,35 @@ app.whenReady().then(async () => {
     settings.set({ deviceName: String(name || '').trim().slice(0, 64) });
     return host.status();
   });
+  // Unattended access: a password instead of Allow, ViewCraft starting at sign-in and staying in the tray.
+  handle('host:unattended', async ({ password, off, startAtLogin: login }) => {
+    if (off) {
+      unattended.clear();
+      startAtLogin.set(false);
+    } else {
+      if (password !== undefined) await unattended.set(password);
+      if (!unattended.enabled) throw new Error('Set a password first.');
+      if (login !== undefined) startAtLogin.set(!!login);
+      if (!settings.get('share')) await host.setSharing(true);
+    }
+    host.changed();
+    return host.status();
+  });
   if (settings.get('share')) host.start();
 
   createMainWindow();
+  updateTray();
   if (app.isPackaged) setTimeout(() => checkForUpdates(false), 8000);
   setInterval(() => app.isPackaged && checkForUpdates(false), 6 * 3600 * 1000);
 });
 
 app.on('before-quit', () => {
+  quitting = true;
   if (host) host.stop();
 });
 
 app.on('window-all-closed', () => {
+  if (keepRunning() && !quitting) return; // still sharing from the tray
   if (sessions) sessions.endAll();
   if (host) host.stop();
   app.quit();

@@ -90,8 +90,22 @@ While connected to a ViewCraft PC:
 - **Sound**: the speaker button plays what the shared PC is playing (Windows loopback capture). Off until you turn it on.
 - **Quality**: Best (up to 60 fps, 16 Mb/s), Balanced (30 fps, 8 Mb/s) or Fast (30 fps, 2.5 Mb/s, lower detail).
 
-For now: one viewer at a time, ViewCraft has to be open on the shared PC, and Windows won't take input for programs
-running as administrator (UAC). Unattended access comes next.
+### Unattended access
+
+To reach a PC when nobody is at it, click **Unattended access** on its This PC card and set a password (8 characters or
+more). Viewers then get a password box instead of waiting for Allow; **Ask instead** still sends the usual prompt, and
+"Remember password on this PC" saves it (encrypted with DPAPI) for next time. The "connected" bar still shows on the
+shared PC.
+
+- The password never crosses the network: the PC keeps only a scrypt key and checks an HMAC answer bound to that
+  connection and the viewer's key. Five wrong passwords in five minutes pause unattended access for five minutes.
+- **Start ViewCraft when I sign in to Windows** (on by default in that dialog) starts it in the tray at sign-in. With
+  unattended access on, closing the window keeps ViewCraft sharing from the tray; quit from the tray menu.
+- **Turn off** forgets the password and the sign-in start.
+
+For now: one viewer at a time, the PC has to be signed in (ViewCraft runs as your user, not as a Windows service, so it
+can't show the sign-in screen or the lock screen), and Windows won't take input for programs running as administrator
+(UAC).
 
 ## Addresses
 

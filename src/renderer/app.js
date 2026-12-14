@@ -314,9 +314,13 @@
     if (!req) return ($('loginBackdrop').hidden = true);
     const mac = req.kind === 'mac';
     const ssh = req.kind === 'ssh';
+    const un = req.kind === 'unattended';
     $('loginIcon').innerHTML = icon('lock', 18);
-    $('loginTitle').textContent = ssh ? 'SSH login' : mac ? 'Log in to the Mac' : 'Log in';
-    $('loginSub').textContent = ssh
+    $('loginTitle').textContent = ssh ? 'SSH login' : mac ? 'Log in to the Mac' : un ? 'Unattended access' : 'Log in';
+    $('loginCancel').textContent = un ? 'Ask instead' : 'Cancel';
+    $('loginSub').textContent = un
+      ? `${req.host} has unattended access. Type its password to connect now, or click Ask instead to have someone there allow you.`
+      : ssh
       ? `Log in to ${req.host} over SSH to open the tunnel.`
       : mac
         ? `Use a user account on ${req.host}, the same name and password you log in to the Mac with.`
@@ -398,18 +402,60 @@
     $('shareToggle').checked = st.sharing;
     $('thisPc').classList.toggle('sharing', st.sharing && st.listening);
     let line;
-    if (!st.sharing) line = 'Turn on to let your other PCs connect to this one. You approve every connection.';
+    if (!st.sharing) line = st.unattended ? 'Turn on to let your other PCs connect to this one.' : 'Turn on to let your other PCs connect to this one. You approve every connection.';
     else if (st.error) line = st.error;
     else if (!st.listening) line = 'Starting…';
     else line = `Others on your network connect to ${st.addresses.length ? st.addresses.map(esc).join(' or ') : 'this PC'}`;
     $('thisPcLine').innerHTML = st.sharing && st.listening && st.addresses.length ? `Others on your network connect to <b>${st.addresses.map(esc).join('</b> or <b>')}</b>` : esc(line);
     $('thisPcKey').textContent = `Key ${st.fingerprint}`;
+    $('btnUnattended').innerHTML = `${icon('lock', 14)}${st.unattended ? 'Unattended: on' : 'Unattended access'}`;
+    $('btnUnattended').classList.toggle('on', !!st.unattended);
     const warn = (st.sharing && st.control) || (sv.configured && sv.state === 'error' ? `Server: ${sv.error}` : '');
     $('thisPcWarn').hidden = !warn;
     $('thisPcWarn').textContent = warn || '';
     const p = st.peer;
     $('thisPcPeer').hidden = !p;
     if (p) $('thisPcPeerText').textContent = p.state === 'connected' ? `${p.name} is connected` : `${p.name} is connecting…`;
+  }
+
+  function openUnattended() {
+    const on = !!(S.host && S.host.unattended);
+    $('unattendedIcon').innerHTML = icon('lock', 18);
+    $('unattendedPass').value = '';
+    $('unattendedPass2').value = '';
+    $('unattendedPassLabel').textContent = on ? 'New password (leave empty to keep the current one)' : 'Password';
+    $('unattendedLogin').checked = on ? !!S.host.startAtLogin : true;
+    $('unattendedOff').hidden = !on;
+    $('unattendedError').hidden = true;
+    $('unattendedBackdrop').hidden = false;
+    $('unattendedPass').focus();
+  }
+
+  async function saveUnattended(e) {
+    e.preventDefault();
+    const on = !!(S.host && S.host.unattended);
+    const pw = $('unattendedPass').value;
+    const fail = (m) => {
+      $('unattendedError').hidden = false;
+      $('unattendedError').textContent = m;
+    };
+    if (pw || !on) {
+      if (pw.length < 8) return fail('Use at least 8 characters.');
+      if (pw !== $('unattendedPass2').value) return fail("The two passwords don't match.");
+    }
+    try {
+      showHost(await api.call('host:unattended', { password: pw || undefined, startAtLogin: $('unattendedLogin').checked }));
+      $('unattendedBackdrop').hidden = true;
+      toast(on && !pw ? 'Saved.' : 'Unattended access is on. Connect from your other PCs with this password.', 'ok');
+    } catch (err) {
+      fail(err.message);
+    }
+  }
+
+  async function unattendedOff() {
+    showHost(await api.call('host:unattended', { off: true }));
+    $('unattendedBackdrop').hidden = true;
+    toast('Unattended access is off. Someone at this PC has to allow each connection again.');
   }
 
   function openServer() {
@@ -790,7 +836,7 @@
   // Keyboard routing
   // ---------------------------------------------------------------------------
   function dialogOpen() {
-    return ['loginBackdrop', 'confirmBackdrop', 'editBackdrop', 'shortcutBackdrop', 'filesBackdrop', 'serverBackdrop'].some((id) => !$(id).hidden) || !!document.querySelector('.menu');
+    return ['loginBackdrop', 'confirmBackdrop', 'editBackdrop', 'shortcutBackdrop', 'filesBackdrop', 'serverBackdrop', 'unattendedBackdrop'].some((id) => !$(id).hidden) || !!document.querySelector('.menu');
   }
 
   function onKey(e) {
@@ -871,6 +917,11 @@
     });
     $('hostDisconnect').addEventListener('click', async () => showHost(await api.call('host:disconnect')));
     $('btnServer').addEventListener('click', openServer);
+    $('btnUnattended').addEventListener('click', openUnattended);
+    $('unattendedForm').addEventListener('submit', saveUnattended);
+    $('unattendedOff').addEventListener('click', unattendedOff);
+    $('unattendedCancel').addEventListener('click', () => ($('unattendedBackdrop').hidden = true));
+    $('unattendedBackdrop').addEventListener('keydown', (e) => e.key === 'Escape' && ($('unattendedBackdrop').hidden = true));
     $('serverForm').addEventListener('submit', saveServer);
     $('serverCancel').addEventListener('click', () => ($('serverBackdrop').hidden = true));
     $('serverBackdrop').addEventListener('keydown', (e) => e.key === 'Escape' && ($('serverBackdrop').hidden = true));
