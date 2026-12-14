@@ -46,6 +46,7 @@
           <label class="switch" title="Share this PC on your home network"><input type="checkbox" id="shareToggle" /><span class="track"></span><span class="switch-text">Share this PC</span></label>
           <span class="hint fp" id="thisPcKey"></span>
           <button class="btn small" id="btnServer" type="button"></button>
+          <button class="btn small" id="btnUnattended" type="button"></button>
         </div>
       </section>
       <section class="connect-card">
@@ -106,6 +107,25 @@
       <div class="dialog-foot">
         <button class="btn" type="button" id="serverCancel">Cancel</button>
         <button class="btn primary" type="submit" id="serverSave">Save</button>
+      </div>
+    </form>
+  </div>
+
+  <div class="backdrop" id="unattendedBackdrop" hidden>
+    <form class="dialog" id="unattendedForm" autocomplete="off">
+      <div class="dialog-head"><div class="head-ic" id="unattendedIcon"></div><h3>Unattended access</h3></div>
+      <div class="dialog-body">
+        <p class="sub">Connect to this PC when nobody is at it: whoever types this password gets in without clicking Allow. The bar at the top of the screen still shows when someone is connected. Use a password you don't use anywhere else.</p>
+        <div class="field"><label for="unattendedPass" id="unattendedPassLabel">Password</label><input class="input" type="password" id="unattendedPass" placeholder="at least 8 characters" /></div>
+        <div class="field"><label for="unattendedPass2">Type it again</label><input class="input" type="password" id="unattendedPass2" /></div>
+        <label class="check"><input type="checkbox" id="unattendedLogin" checked /> Start ViewCraft when I sign in to Windows (it waits in the tray)</label>
+        <div class="login-error" id="unattendedError" hidden></div>
+      </div>
+      <div class="dialog-foot">
+        <button class="btn danger" type="button" id="unattendedOff">Turn off</button>
+        <span class="spacer"></span>
+        <button class="btn" type="button" id="unattendedCancel">Cancel</button>
+        <button class="btn primary" type="submit">Save</button>
       </div>
     </form>
   </div>

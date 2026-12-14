@@ -10,6 +10,7 @@ const DEFAULTS = {
   shortcuts: [], // [{ label, keys: [keysym] }] for the keys menu
   share: false, // "Share this PC" on the home network
   deviceName: '', // how this PC introduces itself (empty = the computer name)
+  unattended: null, // { salt, key }: unattended access password (scrypt key), main process only
 };
 
 class Settings {

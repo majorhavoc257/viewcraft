@@ -91,8 +91,8 @@ class Connections {
   }
 
   // Saved login for an address, or null.
-  async credentials(address) {
-    const c = this.findByAddress(address);
+  async credentials(address, kind = 'vnc') {
+    const c = this.findByAddress(address, kind);
     if (!c || !c.secret) return null;
     try {
       return { username: c.username || '', password: await this.vault.decrypt(c.secret) };
@@ -101,9 +101,9 @@ class Connections {
     }
   }
 
-  forgetPassword(address) {
+  forgetPassword(address, kind = 'vnc') {
     const list = this.all();
-    const c = list.find((x) => normalise(x.address) === normalise(address));
+    const c = list.find((x) => normalise(x.address) === normalise(address) && (x.kind || 'vnc') === kind);
     if (c && c.secret) {
       delete c.secret;
       this.save(list);

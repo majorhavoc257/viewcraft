@@ -7,6 +7,7 @@ const { HostService } = require('../src/main/host/service');
 const { WebRtcSession, parseLanAddress } = require('../src/main/session/webrtc');
 const { PointerState } = require('../src/main/host/input');
 const { VK, keysymChar, isExtended } = require('../src/main/host/keymap');
+const { Unattended } = require('../src/main/host/unattended');
 
 function store(init = {}) {
   const data = { ...init };
@@ -28,12 +29,21 @@ function savedList() {
       let x = list.find((y) => y.address === c.address && y.kind === c.kind);
       if (!x) list.push((x = { id: `c${list.length + 1}`, ...c }));
       Object.assign(x, { hostKey: c.hostKey });
+      if (c.rememberPassword) x.secret = c.password;
       return x.id;
+    },
+    async credentials(a, kind = 'vnc') {
+      const c = this.findByAddress(a, kind);
+      return c && c.secret ? { username: '', password: c.secret } : null;
+    },
+    forgetPassword(a, kind = 'vnc') {
+      const c = this.findByAddress(a, kind);
+      if (c) delete c.secret;
     },
   };
 }
 
-async function setup({ allow = true } = {}) {
+async function setup({ allow = true, unattended = null } = {}) {
   const hostId = await identity('Office PC');
   const injected = [];
   const captures = [];
@@ -41,6 +51,7 @@ async function setup({ allow = true } = {}) {
   const host = new HostService({
     identity: hostId,
     settings: store(),
+    unattended,
     port: 0,
     host: '127.0.0.1',
     injector: {
@@ -72,13 +83,14 @@ async function setup({ allow = true } = {}) {
   const viewerId = await identity('Laptop');
   const connections = savedList();
   const asks = [];
-  const viewer = (answer = true) =>
+  const viewer = (answer = true, extra = {}) =>
     new WebRtcSession({
+      ...extra,
       sid: 's1',
       address: `127.0.0.1:${host.port()}`,
       connections,
       identity: viewerId,
-      ask: async (ch, req) => (asks.push([ch, req]), answer),
+      ask: async (ch, req) => (asks.push([ch, req]), typeof answer === 'function' ? answer(ch, req) : answer),
     });
   return { host, hostId, viewerId, viewer, injected, captures, events, connections, asks };
 }
@@ -249,4 +261,58 @@ test('the Windows INPUT structure has the size SendInput expects', () => {
   const buf = koffi.encode ? Buffer.alloc(size) : null;
   if (buf) koffi.encode(buf, INPUT, { type: 1, u: { ki: { wVk: 0x41, wScan: 0, dwFlags: 0, time: 0, dwExtraInfo: 0 } } });
   if (buf) assert.strictEqual(buf.readUInt16LE(8), 0x41);
+});
+
+test('unattended access: the right password skips Allow, a wrong one is refused, Ask instead still asks', async () => {
+  const u = new Unattended(store());
+  await assert.rejects(u.set('short'), /8 characters/);
+  await u.set('correct horse');
+  const t = await setup({ unattended: u });
+  const typed = (pw, remember = false) => async (ch) => {
+    if (ch !== 'session:credentials') return true;
+    if (pw === null) throw Object.assign(new Error('Cancelled.'), { code: 'CANCELLED' });
+    return { password: pw, remember };
+  };
+  // Wrong password: refused before anyone is asked.
+  await assert.rejects(t.viewer(typed('nope nope')).connect(), (e) => e.code === 'AUTH_FAILED' && /Wrong/.test(e.message));
+  assert.strictEqual(t.events.length, 0);
+  // Right password, remembered: in without the prompt, the "connected" bar still shows.
+  const v = t.viewer(typed('correct horse', true));
+  const info = await v.connect();
+  assert.strictEqual(info.kind, 'remote');
+  assert.ok(!t.events.some((e) => e[0] === 'ask'));
+  assert.ok(t.events.some((e) => e[0] === 'active'));
+  assert.strictEqual(t.connections.list[0].secret, 'correct horse');
+  v.close();
+  await tick(50);
+  // Next time the saved password is used without asking.
+  t.asks.length = 0;
+  const v2 = t.viewer(typed('never asked'));
+  await v2.connect();
+  assert.ok(!t.asks.some((a) => a[0] === 'session:credentials'));
+  v2.close();
+  await tick(50);
+  // "Ask instead": the person at the PC gets the usual prompt.
+  t.connections.forgetPassword(`127.0.0.1:${t.host.port()}`, 'remote');
+  const v3 = t.viewer(typed(null));
+  await v3.connect();
+  assert.ok(t.events.some((e) => e[0] === 'ask'));
+  v3.close();
+  await t.host.stop();
+});
+
+test('unattended access locks after repeated wrong passwords and keeps only a key', async () => {
+  let now = 1000;
+  const st = store();
+  const u = new Unattended(st, () => now);
+  await u.set('correct horse');
+  assert.ok(!JSON.stringify(st.data).includes('correct horse'));
+  for (let i = 0; i < 5; i++) assert.strictEqual(u.check('bad', 'n', 'k'), 'wrong');
+  assert.strictEqual(u.check('bad', 'n', 'k'), 'locked');
+  now += 5 * 60 * 1000 + 1;
+  const { answer } = require('../src/main/host/unattended');
+  assert.strictEqual(u.check(await answer('correct horse', u.salt, 'n', 'k'), 'n', 'k'), 'ok');
+  assert.strictEqual(u.check(await answer('correct horse', u.salt, 'n', 'other key'), 'n', 'k'), 'wrong', 'bound to the viewer key');
+  u.clear();
+  assert.ok(!u.enabled);
 });
