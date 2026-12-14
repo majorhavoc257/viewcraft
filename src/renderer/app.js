@@ -76,7 +76,7 @@
   }
 
   const SECURITY_LABEL = {
-    none: 'No password', vnc: 'VNC password', ard: 'Mac login', plain: 'Not encrypted', ra2ne: 'Encrypted login',
+    webrtc: 'End-to-end encrypted', none: 'No password', vnc: 'VNC password', ard: 'Mac login', plain: 'Not encrypted', ra2ne: 'Encrypted login',
     tls: 'Encrypted', 'tls+vnc': 'Encrypted', 'tls+plain': 'Encrypted', ra2: 'Encrypted', anon: 'Encrypted', 'anon+vnc': 'Encrypted', 'anon+plain': 'Encrypted',
   };
 
@@ -116,6 +116,7 @@
     } else {
       if (S.fullscreen) api.call('window:fullscreen', { on: false });
       $('stats').textContent = '';
+      $('pathBadge').hidden = true;
       $('status').textContent = S.sessions.length ? `${S.sessions.length} open` : 'Ready';
       loadSaved();
       $('address').focus();
@@ -146,7 +147,12 @@
     const parts = [`${s.info.width} × ${s.info.height}`, `${s.fps} fps`, s.kbps >= 1000 ? `${(s.kbps / 1000).toFixed(1)} Mb/s` : `${s.kbps} kb/s`];
     if (s.rtt !== null && s.rtt !== undefined) parts.push(`${s.rtt} ms`);
     $('stats').textContent = parts.join(' · ');
-    $('status').textContent = `${s.viewOnly ? 'Viewing' : 'Connected to'} ${s.info.host} · ${SECURITY_LABEL[s.info.security] || s.info.security}${s.info.ssh ? ' · via SSH' : ''}${s.recording ? ` · Recording ${fmtTime(Date.now() - s.recording.started)}` : ''}`;
+    const badge = $('pathBadge');
+    badge.hidden = !s.path;
+    badge.textContent = s.path || '';
+    badge.className = `pill path ${s.path === 'Relayed' ? 'relayed' : 'direct'}`;
+    badge.title = s.path === 'Relayed' ? 'Going through your relay server (still end-to-end encrypted)' : 'Straight between the two PCs';
+    $('status').textContent = `${s.viewOnly ? 'Viewing' : 'Connected to'} ${s.isVideo ? s.title : s.info.host} · ${SECURITY_LABEL[s.info.security] || s.info.security}${s.info.ssh ? ' · via SSH' : ''}${s.recording ? ` · Recording ${fmtTime(Date.now() - s.recording.started)}` : ''}`;
   }
 
   const fmtTime = (ms) => {
@@ -165,7 +171,7 @@
   function showResult(kind, html) {
     const el = $('result');
     el.className = `result ${kind}`;
-    el.innerHTML = `${icon(kind === 'ok' ? 'check' : 'alert', 18)}<div>${html}</div>`;
+    el.innerHTML = `${icon(kind === 'ok' ? 'check' : kind === 'info' ? 'info' : 'alert', 18)}<div>${html}</div>`;
     el.hidden = false;
   }
 
@@ -173,14 +179,18 @@
     isFullscreen: () => S.fullscreen,
     onStats: (s) => showStats(s),
     onCancelReconnect: (s) => closeSession(s),
+    onDropped: (s, reason) => {
+      api.call('session:disconnect', { sid: s.sid }).catch(() => {});
+      onClosed({ sid: s.sid, reason });
+    },
   };
 
-  async function openComputer(address) {
+  async function openComputer(address, kind = 'vnc') {
     address = String(address || '').trim();
     if (!address) return $('address').focus();
-    const existing = S.sessions.find((x) => x.address === address);
+    const existing = S.sessions.find((x) => x.address === address && x.kind === kind);
     if (existing) return activate(existing);
-    const s = new Session(address, hooks);
+    const s = new Session(address, hooks, kind);
     $('viewers').appendChild(s.el);
     S.connecting.set(s.sid, s);
     setBusy(true);
@@ -202,7 +212,7 @@
         $('status').textContent = 'Ready';
         if (err.code !== 'CANCELLED') {
           showResult('err', esc(err.message));
-          const saved = S.saved.find((c) => c.address === address);
+          const saved = S.saved.find((c) => c.address === address && c.kind === kind);
           if (saved && saved.mac && /reach|answer|refused/i.test(err.message)) {
             toast(`${saved.name || address} may be asleep.`, '', { label: 'Wake it up', run: () => wake(saved) });
           }
@@ -241,10 +251,12 @@
 
   // When a connection drops, keep the last picture up and retry after 1, 2, 4, 8 and 15 seconds.
   const RETRY_DELAYS = [1000, 2000, 4000, 8000, 15000];
-  async function onClosed({ sid, reason }) {
+  async function onClosed({ sid, reason, final }) {
     const s = S.sessions.find((x) => x.sid === sid);
-    if (!s) return;
+    if (!s || s.reconnecting) return;
     s.releaseKeys();
+    // The other side hung up on purpose (or said no): don't knock again.
+    if (final) return closeSession(s, reason);
     const attempt = {};
     s.reconnecting = attempt;
     renderTabs();
@@ -339,6 +351,44 @@
   }
 
   // ---------------------------------------------------------------------------
+  // Home: "This PC" (Share this PC) and which kind of computer the connect box opens
+  // ---------------------------------------------------------------------------
+  const KIND_TEXT = {
+    vnc: { placeholder: 'raspberrypi.local or 192.168.1.20', hint: 'Add <b>:1</b> for display 1 (port 5901), or <b>::5905</b> for an exact port.', sub: 'Type the name or IP address of a computer running a VNC server, such as a Raspberry Pi, a Mac with Screen Sharing on, or a Windows PC.' },
+    remote: { placeholder: 'office-pc.local or 192.168.1.20', hint: 'The other PC needs ViewCraft open with <b>Share this PC</b> turned on. Someone there clicks Allow.', sub: 'Type the name or IP address of a PC on your network that runs ViewCraft with Share this PC turned on.' },
+  };
+
+  function setConnectKind(kind) {
+    S.connectKind = KIND_TEXT[kind] ? kind : 'vnc';
+    for (const b of document.querySelectorAll('#kindSwitch button')) b.classList.toggle('on', b.dataset.kind === S.connectKind);
+    const t = KIND_TEXT[S.connectKind];
+    $('address').placeholder = t.placeholder;
+    $('connectHint').innerHTML = t.hint;
+    $('connectSub').textContent = t.sub;
+    if (S.settings.lastKind !== S.connectKind) api.call('settings:set', { lastKind: S.connectKind }).then((st) => (S.settings = st)).catch(() => {});
+  }
+
+  function showHost(st) {
+    if (!st) return;
+    S.host = st;
+    $('thisPcName').textContent = st.name;
+    $('shareToggle').checked = st.sharing;
+    $('thisPc').classList.toggle('sharing', st.sharing && st.listening);
+    let line;
+    if (!st.sharing) line = 'Turn on to let your other PCs connect to this one. You approve every connection.';
+    else if (st.error) line = st.error;
+    else if (!st.listening) line = 'Starting…';
+    else line = `Others on your network connect to ${st.addresses.length ? st.addresses.map(esc).join(' or ') : 'this PC'}`;
+    $('thisPcLine').innerHTML = st.sharing && st.listening && st.addresses.length ? `Others on your network connect to <b>${st.addresses.map(esc).join('</b> or <b>')}</b>` : esc(line);
+    $('thisPcKey').textContent = `Key ${st.fingerprint}`;
+    $('thisPcWarn').hidden = !(st.sharing && st.control);
+    $('thisPcWarn').textContent = st.control || '';
+    const p = st.peer;
+    $('thisPcPeer').hidden = !p;
+    if (p) $('thisPcPeerText').textContent = p.state === 'connected' ? `${p.name} is connected` : `${p.name} is connecting…`;
+  }
+
+  // ---------------------------------------------------------------------------
   // Home: saved computers, with a picture of each screen from last time
   // ---------------------------------------------------------------------------
   async function loadSaved() {
@@ -346,17 +396,17 @@
     const grid = $('savedGrid');
     grid.innerHTML = '';
     for (const c of S.saved) {
-      const open = S.sessions.some((s) => s.address === c.address);
+      const open = S.sessions.some((s) => s.address === c.address && s.kind === c.kind);
       const el = document.createElement('div');
       el.className = 'pc';
       el.title = `Connect to ${c.address}`;
       el.innerHTML = `<div class="thumb">${c.thumb ? `<img src="${c.thumb}" alt="" />` : icon('monitor', 34, '', true)}${open ? '<span class="pill live">Open</span>' : ''}</div>
         <div class="pc-foot"><div class="meta"><div class="name">${esc(c.name || c.address)}</div>
-        <div class="addr">${c.hasPassword ? icon('lock', 12) : ''}${c.ssh ? `<span class="tag">SSH</span>` : ''}${esc(c.address)}</div></div>
+        <div class="addr">${c.hasPassword ? icon('lock', 12) : ''}${c.kind === 'remote' ? `<span class="tag vc">ViewCraft</span>` : ''}${c.ssh ? `<span class="tag">SSH</span>` : ''}${esc(c.address)}</div></div>
         <button class="icon-btn more" title="More">${icon('more', 16)}</button></div>`;
       el.addEventListener('click', (e) => {
         if (e.target.closest('.more')) return cardMenu(e.target.closest('.more'), c);
-        openComputer(c.address);
+        openComputer(c.address, c.kind);
       });
       el.addEventListener('contextmenu', (e) => {
         e.preventDefault();
@@ -369,7 +419,7 @@
 
   function cardMenu(anchor, c) {
     showMenu(anchor, [
-      { label: 'Connect', icon: 'connect', action: () => openComputer(c.address) },
+      { label: 'Connect', icon: 'connect', action: () => openComputer(c.address, c.kind) },
       { label: 'Edit', icon: 'edit', action: () => openEdit(c) },
       c.mac ? { label: 'Wake up', icon: 'power', action: () => wake(c) } : null,
       '-',
@@ -402,6 +452,7 @@
     $('editMac').value = c.mac || '';
     $('editSsh').checked = !!c.ssh;
     $('sshFields').hidden = !c.ssh;
+    $('editSshRow').hidden = c.kind === 'remote'; // ViewCraft PCs don't use SSH
     $('editSshHost').value = c.ssh && (c.ssh.host !== hostOf(c.address) || c.ssh.port !== 22) ? `${c.ssh.host}${c.ssh.port !== 22 ? `:${c.ssh.port}` : ''}` : '';
     $('editSshUser').value = (c.ssh && c.ssh.username) || '';
     $('editForget').checked = false;
@@ -703,6 +754,7 @@
 
     $('brandMark').innerHTML = icon('monitor', 16);
     $('homeTile').innerHTML = icon('monitor', 34, '', true);
+    $('thisPcIcon').innerHTML = icon('monitor', 20);
     $('version').textContent = `v${info.version}`;
     S.version = info.version;
     $('version').title = 'Check for updates';
@@ -732,7 +784,26 @@
     $('btnTheme').addEventListener('click', toggleTheme);
     $('connectForm').addEventListener('submit', (e) => {
       e.preventDefault();
-      openComputer($('address').value);
+      openComputer($('address').value, S.connectKind);
+    });
+    for (const b of document.querySelectorAll('#kindSwitch button')) b.addEventListener('click', () => setConnectKind(b.dataset.kind));
+    setConnectKind(S.settings.lastKind || 'vnc');
+    $('shareToggle').addEventListener('change', async (e) => {
+      e.target.disabled = true;
+      try {
+        showHost(await api.call('host:share', { on: e.target.checked }));
+      } catch (err) {
+        toast(err.message, 'err');
+      }
+      e.target.disabled = false;
+    });
+    $('hostDisconnect').addEventListener('click', async () => showHost(await api.call('host:disconnect')));
+    api.onHostStatus(showHost);
+    api.call('host:status').then(showHost).catch(() => {});
+    api.onWaiting(({ sid, text }) => {
+      if (!S.connecting.has(sid)) return;
+      $('status').textContent = text;
+      showResult('info', esc(text));
     });
     $('btnImport').addEventListener('click', importFiles);
     $('btnDisconnect').addEventListener('click', () => S.active && closeSession(S.active));
@@ -818,6 +889,10 @@
       showStats(s);
     });
     api.onClosed(onClosed);
+    api.onRtc(({ sid, data }) => {
+      const s = find(sid);
+      if (s) s.onRtc(data);
+    });
     api.onCredentials(queueLogin);
     api.onConfirm(openConfirm);
     api.onFullscreen(onFullscreen);

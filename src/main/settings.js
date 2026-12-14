@@ -8,6 +8,8 @@ const DEFAULTS = {
   connections: [], // see connections.js
   bounds: null, // last window size and position
   shortcuts: [], // [{ label, keys: [keysym] }] for the keys menu
+  share: false, // "Share this PC" on the home network
+  deviceName: '', // how this PC introduces itself (empty = the computer name)
 };
 
 class Settings {

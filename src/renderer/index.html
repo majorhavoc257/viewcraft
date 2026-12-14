@@ -32,15 +32,32 @@
     </header>
 
     <main class="home" id="home">
+      <section class="this-pc" id="thisPc">
+        <div class="this-pc-ic" id="thisPcIcon"></div>
+        <div class="this-pc-main">
+          <div class="this-pc-title"><span>This PC</span><span class="this-pc-name" id="thisPcName"></span></div>
+          <div class="this-pc-line" id="thisPcLine"></div>
+          <div class="this-pc-line warn" id="thisPcWarn" hidden></div>
+          <div class="this-pc-peer" id="thisPcPeer" hidden><span class="dot"></span><span id="thisPcPeerText"></span><button class="btn small danger" id="hostDisconnect">Disconnect</button></div>
+        </div>
+        <div class="this-pc-side">
+          <label class="switch" title="Share this PC on your home network"><input type="checkbox" id="shareToggle" /><span class="track"></span><span class="switch-text">Share this PC</span></label>
+          <span class="hint fp" id="thisPcKey"></span>
+        </div>
+      </section>
       <section class="connect-card">
         <div class="big-tile" id="homeTile"></div>
         <h1>Connect to a computer</h1>
-        <p class="sub">Type the name or IP address of a computer running a VNC server, such as a Raspberry Pi, a Mac with Screen Sharing on, or a Windows PC.</p>
+        <div class="segmented" id="kindSwitch" role="tablist">
+          <button type="button" data-kind="vnc">VNC server</button>
+          <button type="button" data-kind="remote">ViewCraft PC</button>
+        </div>
+        <p class="sub" id="connectSub">Type the name or IP address of a computer running a VNC server, such as a Raspberry Pi, a Mac with Screen Sharing on, or a Windows PC.</p>
         <form class="connect-row" id="connectForm" autocomplete="off">
           <input class="input big" id="address" placeholder="raspberrypi.local or 192.168.1.20" spellcheck="false" autofocus />
           <button class="btn primary big" id="btnConnect" type="submit"></button>
         </form>
-        <p class="hint">Add <b>:1</b> for display 1 (port 5901), or <b>::5905</b> for an exact port.</p>
+        <p class="hint" id="connectHint">Add <b>:1</b> for display 1 (port 5901), or <b>::5905</b> for an exact port.</p>
         <div class="result" id="result" hidden></div>
       </section>
       <section class="saved" id="saved">
@@ -59,6 +76,7 @@
     <footer class="statusbar">
       <span id="status">Ready</span>
       <span class="spacer"></span>
+      <span class="pill path" id="pathBadge" hidden></span>
       <span class="stats" id="stats"></span>
       <span class="badge" id="version"></span>
     </footer>
@@ -80,7 +98,7 @@
         <div class="field"><label for="editAddress">Address</label><input class="input" id="editAddress" spellcheck="false" /></div>
         <div class="field" id="editUserField"><label for="editUser">Username</label><input class="input" id="editUser" spellcheck="false" /></div>
         <div class="field"><label for="editMac">MAC address for Wake-on-LAN</label><input class="input" id="editMac" placeholder="optional, like b8:27:eb:12:34:56" spellcheck="false" /></div>
-        <label class="check"><input type="checkbox" id="editSsh" /> Connect through SSH</label>
+        <label class="check" id="editSshRow"><input type="checkbox" id="editSsh" /> Connect through SSH</label>
         <div class="row2" id="sshFields" hidden>
           <div class="field"><label for="editSshHost">SSH host</label><input class="input" id="editSshHost" placeholder="same computer (host or host:port)" spellcheck="false" /></div>
           <div class="field"><label for="editSshUser">SSH username</label><input class="input" id="editSshUser" spellcheck="false" /></div>

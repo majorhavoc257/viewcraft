@@ -42,6 +42,28 @@ A simple VNC viewer for Windows, in the same style as ZipCraft. It connects to a
 - Encodings: Tight (with JPEG), ZRLE, Hextile, RRE, CopyRect and Raw, plus the remote cursor shape and screen resizes.
 - Not yet: the two-step RSA-AES types (13, 133).
 
+## Share this PC (home network)
+
+Two Windows PCs that both run ViewCraft can connect to each other directly, without a VNC server:
+
+1. On the PC you want to reach, turn on **Share this PC** at the top of the home screen. It shows the address to use.
+   The first time, Windows asks whether ViewCraft may use the network: allow it on **private** networks.
+2. On the other PC, pick **ViewCraft PC** above the address box, type that address and press Connect.
+3. On the shared PC, a prompt says "*name* wants to connect" with **Allow** and **Deny** (it denies by itself after 60
+   seconds). While someone is connected, a small bar at the top of the screen says so and has a **Disconnect** button.
+
+The screen goes over WebRTC (H.264 where available), end-to-end encrypted, with the fps, speed and latency readout and a
+**Direct** badge in the status bar. Mouse, wheel and keyboard go over a WebRTC data channel and are played back with
+Windows `SendInput`. Fit, full screen, screenshots, recording, view-only, the keys menu and touch work as for VNC.
+
+Each install has its own key pair (Ed25519, private key encrypted with DPAPI). Both PCs prove their key when they connect
+and every setup message is signed; the prompt shows the viewer's key, and the viewer remembers the shared PC's key and
+warns if it changes. Setup uses TCP port 5960 on the home network.
+
+For now: one viewer at a time, the main monitor only, ViewCraft has to be open on the shared PC, and Windows won't take
+input for programs running as administrator (UAC). Connecting from anywhere by ID, clipboard, files, monitor choice and
+unattended access come next.
+
 ## Addresses
 
 | You type | Connects to |
@@ -130,6 +152,11 @@ Unsigned builds work but show a SmartScreen warning. The build signs automatical
 - `src/main/session/` — session kinds behind one interface (`base.js`: connect, pointer, key, clipboard, quality,
   stats, files, close). `vnc.js` wraps the RFB client with logins, certificate checks and SSH; `index.js` picks the
   kind from the saved computer (VNC when unset). Remote ID over WebRTC plugs in here next.
+- `src/main/session/webrtc.js` — "ViewCraft PC" sessions: finds the PC, checks its key, waits for Allow, passes WebRTC
+  setup between the renderer and the host (`src/main/rtc/lan.js` is the protocol, `src/main/identity.js` the key pair).
+- `src/main/host/` — Share this PC: `service.js` (listener, consent, input routing), `electron.js` (prompt and capture
+  windows), `input.js` + `keymap.js` (SendInput through koffi on Windows, XTEST on Linux for tests).
+- `src/renderer/host.*`, `consent.*` — the hidden capture page and the "wants to connect" prompt.
 - `src/main/vnc/` — the RFB client: `client.js` (protocol), `decoders.js`, `tight.js`, `auth.js`, `des.js`,
   `ra2.js` + `eax.js` (RSA-AES), `anontls.js` (anonymous TLS).
 - `src/preload.js` — the small `window.api` bridge.

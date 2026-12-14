@@ -244,3 +244,39 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .big-tile { width: 72px; height: 72px; border-radius: 20px; margin: 0 auto 4px; display: grid; place-items: center; color: var(--c-blue); background: color-mix(in srgb, var(--c-blue) 12%, transparent); }
 .toast .ic { color: var(--c-blue); }
 [hidden] { display: none !important; }
+
+/* ---------- This PC (Share this PC) ---------- */
+.this-pc { width: 860px; max-width: 100%; flex: none; display: flex; align-items: flex-start; gap: 14px; padding: 14px 16px; border-radius: 12px; border: 1px solid var(--border); background: var(--surface); }
+.this-pc.sharing { border-color: color-mix(in srgb, var(--ok) 45%, var(--border)); }
+.this-pc-ic { width: 40px; height: 40px; border-radius: 11px; display: grid; place-items: center; flex: none; color: var(--c-blue); background: color-mix(in srgb, var(--c-blue) 12%, transparent); }
+.this-pc.sharing .this-pc-ic { color: var(--ok); background: color-mix(in srgb, var(--ok) 13%, transparent); }
+.this-pc-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.this-pc-title { display: flex; align-items: baseline; gap: 8px; font-weight: 600; font-size: 14px; }
+.this-pc-name { color: var(--muted); font-weight: 500; font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.this-pc-line { color: var(--muted); font-size: 12.5px; line-height: 1.45; user-select: text; }
+.this-pc-line b { color: var(--text); font-weight: 600; }
+.this-pc-line.warn { color: var(--warn); }
+.this-pc-peer { display: flex; align-items: center; gap: 8px; margin-top: 4px; font-weight: 500; }
+.this-pc-peer .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--danger); animation: blink 1.4s ease-in-out infinite; }
+.this-pc-side { display: flex; flex-direction: column; align-items: flex-end; gap: 6px; flex: none; }
+.fp { font-family: var(--mono); font-size: 11.5px; }
+.switch { display: inline-flex; align-items: center; gap: 8px; cursor: pointer; font-weight: 500; }
+.switch input { position: absolute; opacity: 0; pointer-events: none; }
+.switch .track { width: 36px; height: 20px; border-radius: 999px; background: var(--border); position: relative; transition: background 0.15s; flex: none; }
+.switch .track::after { content: ''; position: absolute; top: 3px; left: 3px; width: 14px; height: 14px; border-radius: 50%; background: #fff; box-shadow: 0 1px 2px rgba(0, 0, 0, 0.25); transition: transform 0.15s; }
+.switch input:checked + .track { background: var(--accent); }
+.switch input:checked + .track::after { transform: translateX(16px); }
+.switch input:focus-visible + .track { box-shadow: 0 0 0 3px var(--accent-soft); }
+.switch input:disabled + .track { opacity: 0.5; }
+
+/* ---------- Connect box: VNC server or ViewCraft PC ---------- */
+.segmented { display: inline-flex; align-self: center; padding: 3px; gap: 2px; border-radius: 9px; background: var(--surface-2); border: 1px solid var(--border); }
+.segmented button { height: 28px; padding: 0 14px; border: 0; border-radius: 7px; background: transparent; color: var(--muted); cursor: pointer; font-weight: 500; }
+.segmented button:hover { color: var(--text); }
+.segmented button.on { background: var(--surface); color: var(--text); box-shadow: 0 1px 3px rgba(20, 22, 28, 0.12); }
+.tag.vc { color: var(--c-blue); background: color-mix(in srgb, var(--c-blue) 13%, transparent); }
+.result.info .ic { color: var(--accent); }
+
+/* ---------- Direct / Relayed badge next to the stats ---------- */
+.pill.path.direct { color: var(--ok); background: color-mix(in srgb, var(--ok) 13%, transparent); }
+.pill.path.relayed { color: var(--warn); background: color-mix(in srgb, var(--warn) 14%, transparent); }

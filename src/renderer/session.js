@@ -5,10 +5,12 @@
   let sidSeq = 0;
 
   class Session {
-    constructor(address, hooks) {
+    constructor(address, hooks, kind = 'vnc') {
       this.sid = `s${++sidSeq}`;
       this.address = address;
-      this.hooks = hooks; // { onClosed(session, reason), onStats(session), isActive(session), isFullscreen() }
+      this.kind = kind; // 'vnc' (picture drawn from main-process updates) or 'remote' (WebRTC video)
+      this.rtcEarly = [];
+      this.hooks = hooks; // { onStats(session), isFullscreen(), onCancelReconnect(session), onDropped(session, reason) }
       this.info = null;
       this.scale = 'fit';
       this.viewOnly = false;
@@ -47,7 +49,8 @@
     // Lifecycle
     // ---------------------------------------------------------------------
     async connect(authError) {
-      const info = await api.call('session:connect', { sid: this.sid, address: this.address, authError, reconnect: !!this.reconnecting });
+      this.stopVideo();
+      const info = await api.call('session:connect', { sid: this.sid, address: this.address, kind: this.kind, authError, reconnect: !!this.reconnecting });
       this.start(info);
       return info;
     }
@@ -58,6 +61,11 @@
       this.viewOnly = !!info.viewOnly;
       this.screen = info.screen === undefined || info.screen === 'all' ? 'all' : Number(info.screen);
       const c = this.canvas;
+      if (info.view === 'video' && !info.width) {
+        // Until the first video frame says otherwise.
+        info.width = c.width > 300 ? c.width : 1280;
+        info.height = c.width > 300 ? c.height : 720;
+      }
       c.width = info.width;
       c.height = info.height;
       this.ctx = c.getContext('2d', { alpha: false });
@@ -66,6 +74,122 @@
       c.style.cursor = 'default';
       this.fit();
       for (const ops of (this.early || []).splice(0)) this.applyOps(ops);
+      if (info.view === 'video') this.startVideo();
+    }
+
+    // ---------------------------------------------------------------------
+    // WebRTC (ViewCraft PCs): the video plays in a hidden <video> and every frame is painted on the
+    // canvas, so fit, screenshots, recording, thumbnails and input work the same as for VNC.
+    // ---------------------------------------------------------------------
+    get isVideo() {
+      return !!(this.info && this.info.view === 'video');
+    }
+
+    startVideo() {
+      const pc = new RTCPeerConnection({ iceServers: this.info.iceServers || [] });
+      this.pc = pc;
+      this.rtcChain = Promise.resolve();
+      const video = document.createElement('video');
+      video.muted = true;
+      video.playsInline = true;
+      this.video = video;
+      pc.ontrack = (e) => {
+        video.srcObject = e.streams[0] || new MediaStream([e.track]);
+        video.play().catch(() => {});
+        this.paintLoop();
+      };
+      pc.ondatachannel = (e) => {
+        if (e.channel.label === 'input') this.dc = e.channel;
+      };
+      pc.onicecandidate = (e) => e.candidate && api.rtc(this.sid, { cand: e.candidate.toJSON() });
+      pc.onconnectionstatechange = () => {
+        if (this.pc !== pc) return;
+        if (pc.connectionState === 'failed') this.hooks.onDropped(this, 'The video connection failed.');
+      };
+      this.rtcStats = setInterval(() => this.videoStats(), 1000);
+      for (const d of this.rtcEarly.splice(0)) this.onRtc(d);
+    }
+
+    onRtc(data) {
+      if (!this.pc) return this.rtcEarly.push(data);
+      const pc = this.pc;
+      this.rtcChain = this.rtcChain
+        .then(async () => {
+          if (data.desc) {
+            await pc.setRemoteDescription(data.desc);
+            if (data.desc.type === 'offer') {
+              await pc.setLocalDescription(await pc.createAnswer());
+              api.rtc(this.sid, { desc: pc.localDescription.toJSON() });
+            }
+          } else if (data.cand) {
+            await pc.addIceCandidate(data.cand);
+          }
+        })
+        .catch((e) => console.error('WebRTC setup', e));
+    }
+
+    paintLoop() {
+      const v = this.video;
+      if (!v || !v.requestVideoFrameCallback) return;
+      const draw = () => {
+        if (this.video !== v) return;
+        if (v.videoWidth && (v.videoWidth !== this.canvas.width || v.videoHeight !== this.canvas.height)) {
+          this.canvas.width = this.info.width = v.videoWidth;
+          this.canvas.height = this.info.height = v.videoHeight;
+          this.fit();
+          this.hooks.onStats(this);
+        }
+        if (v.videoWidth) {
+          this.ctx.drawImage(v, 0, 0);
+          this.frames++;
+        }
+        v.requestVideoFrameCallback(draw);
+      };
+      v.requestVideoFrameCallback(draw);
+    }
+
+    async videoStats() {
+      const pc = this.pc;
+      if (!pc) return;
+      const report = await pc.getStats().catch(() => null);
+      if (!report || this.pc !== pc) return;
+      let bytes = 0;
+      let pair = null;
+      report.forEach((r) => {
+        if (r.type === 'inbound-rtp' && r.kind === 'video') bytes += r.bytesReceived || 0;
+        if (r.type === 'transport' && r.selectedCandidatePairId) pair = report.get(r.selectedCandidatePairId);
+      });
+      if (!pair) report.forEach((r) => r.type === 'candidate-pair' && r.nominated && r.state === 'succeeded' && (pair = r));
+      const now = Date.now();
+      if (this.lastVideo) this.kbps = Math.max(0, Math.round(((bytes - this.lastVideo.bytes) * 8) / (now - this.lastVideo.t)));
+      this.lastVideo = { bytes, t: now };
+      this.rtt = pair && pair.currentRoundTripTime !== undefined ? Math.round(pair.currentRoundTripTime * 1000) : null;
+      const local = pair && report.get(pair.localCandidateId);
+      const remote = pair && report.get(pair.remoteCandidateId);
+      this.path = local || remote ? (local.candidateType === 'relay' || (remote && remote.candidateType === 'relay') ? 'Relayed' : 'Direct') : null;
+      this.hooks.onStats(this);
+    }
+
+    stopVideo() {
+      clearInterval(this.rtcStats);
+      if (this.pc) this.pc.close();
+      if (this.video) this.video.srcObject = null;
+      this.pc = null;
+      this.video = null;
+      this.dc = null;
+      this.lastVideo = null;
+      this.rtcEarly = [];
+    }
+
+    // Input goes to the main process for VNC, straight over the data channel for WebRTC.
+    sendPointer(mask, x, y) {
+      if (!this.isVideo) return api.pointer(this.sid, mask, x, y);
+      if (this.dc && this.dc.readyState === 'open') this.dc.send(JSON.stringify({ t: 'p', m: mask, x: x / this.canvas.width, y: y / this.canvas.height }));
+    }
+
+    sendKey(down, keysym) {
+      if (!this.isVideo) return api.key(this.sid, down, keysym);
+      if (this.dc && this.dc.readyState === 'open') this.dc.send(JSON.stringify({ t: 'k', d: down ? 1 : 0, s: keysym }));
     }
 
     get title() {
@@ -73,6 +197,7 @@
     }
 
     destroy() {
+      this.stopVideo();
       clearInterval(this.fpsTimer);
       clearInterval(this.thumbTimer);
       this.reconnecting = null;
@@ -131,7 +256,7 @@
       this.viewOnly = on;
       if (on) {
         this.releaseKeys();
-        if (this.buttons) api.pointer(this.sid, 0, 0, 0);
+        if (this.buttons) this.sendPointer(0, 0, 0);
         this.buttons = 0;
       }
       this.canvas.style.cursor = on ? 'default' : this.cursorCss || 'default';
@@ -193,7 +318,7 @@
 
     pointer(mask, p) {
       this.buttons = mask;
-      api.pointer(this.sid, mask, p.x, p.y);
+      this.sendPointer(mask, p.x, p.y);
     }
 
     bindInput() {
@@ -228,8 +353,8 @@
     // Each wheel notch is a press and release of buttons 4/5 (up/down) or 6/7 (left/right).
     scrollSteps(p) {
       const click = (bit) => {
-        api.pointer(this.sid, this.buttons | bit, p.x, p.y);
-        api.pointer(this.sid, this.buttons, p.x, p.y);
+        this.sendPointer(this.buttons | bit, p.x, p.y);
+        this.sendPointer(this.buttons, p.x, p.y);
       };
       while (Math.abs(this.wheelY) >= 1) {
         click(this.wheelY < 0 ? 8 : 16);
@@ -313,25 +438,25 @@
         const sym = keysymFor(e);
         if (!sym) return;
         this.keysDown.set(e.code || e.key, sym);
-        api.key(this.sid, true, sym);
+        this.sendKey(true, sym);
       } else {
         const id = e.code || e.key;
         const sym = this.keysDown.get(id) || keysymFor(e);
         this.keysDown.delete(id);
-        if (sym) api.key(this.sid, false, sym);
+        if (sym) this.sendKey(false, sym);
       }
     }
 
     // Keys held when the window loses focus would otherwise stay down on the remote computer.
     releaseKeys() {
-      for (const sym of this.keysDown.values()) api.key(this.sid, false, sym);
+      for (const sym of this.keysDown.values()) this.sendKey(false, sym);
       this.keysDown.clear();
     }
 
     sendCombo(keysyms) {
       if (!this.info || this.viewOnly) return;
-      keysyms.forEach((k) => api.key(this.sid, true, k));
-      [...keysyms].reverse().forEach((k) => api.key(this.sid, false, k));
+      keysyms.forEach((k) => this.sendKey(true, k));
+      [...keysyms].reverse().forEach((k) => this.sendKey(false, k));
       this.canvas.focus();
     }
 

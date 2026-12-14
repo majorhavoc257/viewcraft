@@ -1,8 +1,12 @@
 'use strict';
 // Session kinds by name. A saved computer's `kind` picks one; computers saved before kinds existed are VNC.
 const { VncSession } = require('./vnc');
+const { WebRtcSession } = require('./webrtc');
 
-const kinds = new Map([[VncSession.kind, VncSession]]);
+const kinds = new Map([
+  [VncSession.kind, VncSession],
+  [WebRtcSession.kind, WebRtcSession],
+]);
 
 function sessionClass(kind) {
   const K = kinds.get(kind || 'vnc');
