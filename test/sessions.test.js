@@ -116,7 +116,7 @@ test('a VNC tab connects through the session interface and routes input', async 
   assert.deepStrictEqual(stats, [{ sid: 't1', kbps: 1000, rtt: null }, { sid: 't1', kbps: 0, rtt: 12 }]);
 
   rfb.emit('closed', 'Server went away');
-  assert.deepStrictEqual(sent.at(-1), ['session:closed', { sid: 't1', reason: 'Server went away' }]);
+  assert.deepStrictEqual(sent.at(-1), ['session:closed', { sid: 't1', reason: 'Server went away', final: false }]);
   assert.strictEqual(sessions.map.size, 0);
   assert.strictEqual(sessions.title, 'ViewCraft');
   sessions.dispose();
@@ -145,7 +145,7 @@ test('files need an SSH tunnel for VNC', async () => {
   sessions.dispose();
 });
 
-test('other session kinds plug in by name, saved computers pick their kind', async () => {
+test('other session kinds plug in by name', async () => {
   class EchoSession extends RemoteSession {
     static get kind() {
       return 'echo-test';
@@ -163,9 +163,8 @@ test('other session kinds plug in by name, saved computers pick their kind', asy
   assert.strictEqual(sessionClass(undefined), VncSession);
   assert.throws(() => sessionClass('teleport'), /can't open "teleport"/);
 
-  const { sessions, call, connections } = setup();
-  connections.saved.push({ id: 'e1', address: '123 456 789', kind: 'echo-test' });
-  const info = await call('session:connect', { sid: 't1', address: '123 456 789' });
+  const { sessions, call } = setup();
+  const info = await call('session:connect', { sid: 't1', address: '123 456 789', kind: 'echo-test' });
   assert.strictEqual(info.view, 'video');
   call('session:pointer', { sid: 't1', mask: 0, x: 1, y: 2 });
   assert.deepStrictEqual(sessions.map.get('t1').session.got, [[0, 1, 2]]);

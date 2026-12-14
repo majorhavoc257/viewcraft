@@ -19,6 +19,11 @@ contextBridge.exposeInMainWorld('api', {
   // Input goes one way and often, so it skips the request/response round trip.
   pointer: (sid, mask, x, y) => ipcRenderer.send('session:pointer', { sid, mask, x, y }),
   key: (sid, down, keysym) => ipcRenderer.send('session:key', { sid, down, keysym }),
+  // WebRTC setup messages between this window's RTCPeerConnection and the other PC.
+  rtc: (sid, data) => ipcRenderer.send('session:rtc', { sid, data }),
+  onRtc: (fn) => on('session:rtc', fn),
+  onWaiting: (fn) => on('session:waiting', fn),
+  onHostStatus: (fn) => on('host:status', fn),
   onUpdate: (fn) => on('session:update', fn),
   onCursor: (fn) => on('session:cursor', fn),
   onScreens: (fn) => on('session:screens', fn),

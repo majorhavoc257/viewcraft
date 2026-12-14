@@ -8,11 +8,16 @@ const { Settings } = require('./settings');
 const { Sessions } = require('./sessions');
 const { parseAddress } = require('./address');
 const { Connections } = require('./connections');
+const { Identity } = require('./identity');
+const { HostService } = require('./host/service');
+const { createHostWindows } = require('./host/electron');
+const { createInjector } = require('./host/input');
 
 let settings;
 let connections;
 let mainWindow = null;
 let sessions = null;
+let host = null;
 
 const gotLock = app.requestSingleInstanceLock();
 if (!gotLock) {
@@ -67,6 +72,8 @@ function createMainWindow() {
   });
   mainWindow.on('closed', () => {
     mainWindow = null;
+    // Helper windows (the sharing prompt and capture) would otherwise keep ViewCraft running unseen.
+    app.quit();
   });
   mainWindow.on('enter-full-screen', () => send('window:fullscreen', true));
   mainWindow.on('leave-full-screen', () => send('window:fullscreen', false));
@@ -217,14 +224,16 @@ handle('update:install', () => {
   return true;
 });
 
-app.whenReady().then(() => {
+app.whenReady().then(async () => {
   if (!gotLock) return;
   settings = new Settings(app.getPath('userData'));
-  connections = new Connections(settings, {
+  const vault = {
     available: () => safeStorage.isAsyncEncryptionAvailable(),
     encrypt: async (text) => (await safeStorage.encryptStringAsync(text)).toString('base64'),
     decrypt: async (b64) => (await safeStorage.decryptStringAsync(Buffer.from(b64, 'base64'))).result,
-  });
+  };
+  connections = new Connections(settings, vault);
+  const identity = await new Identity(settings, vault).load();
   nativeTheme.themeSource = settings.get('theme') || 'system';
   sessions = new Sessions({
     send,
@@ -238,15 +247,35 @@ app.whenReady().then(() => {
     },
     connections,
     settings,
+    identity,
     setTitle: (t) => mainWindow && mainWindow.setTitle(t),
     isFocused: () => !!(mainWindow && mainWindow.isFocused()),
   });
+
+  // "Share this PC"
+  const windows = createHostWindows({ icon: appIcon(), onDisconnectRequest: () => host && host.disconnect() });
+  host = new HostService({ identity, settings, injector: createInjector(), ...windows });
+  host.on('status', (st) => send('host:status', st));
+  handle('host:status', () => host.status());
+  handle('host:share', ({ on }) => host.setSharing(!!on));
+  handle('host:disconnect', () => host.disconnect());
+  handle('host:rename', ({ name }) => {
+    settings.set({ deviceName: String(name || '').trim().slice(0, 64) });
+    return host.status();
+  });
+  if (settings.get('share')) host.start();
+
   createMainWindow();
   if (app.isPackaged) setTimeout(() => checkForUpdates(false), 8000);
   setInterval(() => app.isPackaged && checkForUpdates(false), 6 * 3600 * 1000);
 });
 
+app.on('before-quit', () => {
+  if (host) host.stop();
+});
+
 app.on('window-all-closed', () => {
   if (sessions) sessions.endAll();
+  if (host) host.stop();
   app.quit();
 });

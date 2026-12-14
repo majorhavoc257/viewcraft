@@ -106,6 +106,10 @@ class Sessions {
       const s = this.map.get(sid);
       if (s) s.session.key(down, keysym);
     });
+    on('session:rtc', ({ sid, data }) => {
+      const s = this.map.get(sid);
+      if (s && s.session.rtc) s.session.rtc(data);
+    });
   }
 
   ask(channel, req) {
@@ -116,17 +120,12 @@ class Sessions {
     });
   }
 
-  // Which kind of session a tab opens: the saved computer's kind, else what the renderer asked for, else VNC.
-  kindFor(address, kind) {
-    const saved = this.ctx.connections.findByAddress(address);
-    return (saved && saved.kind) || kind || 'vnc';
-  }
 
   async connect({ sid, address, kind, authError, reconnect }) {
     const { connections, settings, send } = this.ctx;
     address = String(address || '').trim();
     this.end(sid);
-    const Kind = sessionClass(this.kindFor(address, kind));
+    const Kind = sessionClass(kind || 'vnc');
     const session = new Kind({
       sid,
       address,
@@ -135,6 +134,7 @@ class Sessions {
       connections,
       ask: (channel, req) => this.ask(channel, req),
       loginCache: this.loginCache,
+      identity: this.ctx.identity,
       createClient: this.ctx.createClient,
     });
     const s = { sid, session, address, lastBytes: 0 };
@@ -149,10 +149,12 @@ class Sessions {
       this.lastClip = text;
       Promise.resolve(this.ctx.clipboard.writeText(text)).catch(() => {});
     });
-    session.on('closed', (reason) => {
+    session.on('rtc', (data) => live() && send('session:rtc', { sid, data }));
+    session.on('waiting', (text) => live() && send('session:waiting', { sid, text }));
+    session.on('closed', (reason, extra) => {
       if (!live()) return;
       this.cleanup(s);
-      send('session:closed', { sid, reason });
+      send('session:closed', { sid, reason, final: !!(extra && extra.final) });
     });
 
     try {
@@ -174,7 +176,9 @@ class Sessions {
   }
 
   stats(s) {
-    const { bytesIn, rtt } = s.session.stats();
+    const st = s.session.stats();
+    if (!st) return; // the renderer measures this kind itself
+    const { bytesIn, rtt } = st;
     const kbps = Math.max(0, Math.round(((bytesIn - s.lastBytes) * 8) / 1000));
     s.lastBytes = bytesIn;
     this.ctx.send('session:stats', { sid: s.sid, kbps, rtt: rtt ?? null });

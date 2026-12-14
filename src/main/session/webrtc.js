@@ -1,0 +1,188 @@
+'use strict';
+// A "ViewCraft PC" session: another PC running ViewCraft with "Share this PC" on.
+// Main process side: finds the PC, checks its key, waits for the person there to allow it, then passes
+// WebRTC setup messages between the renderer (which owns the RTCPeerConnection and the video) and the host.
+// Mouse and keyboard go straight from the renderer to the host over the WebRTC data channel.
+const WebSocket = require('ws');
+const { RemoteSession } = require('./base');
+const { verify, fingerprint } = require('../identity');
+const { PORT, VERSION, HELLO, WELCOME, nonce, SignalSigner } = require('../rtc/lan');
+
+const err = (message, code) => Object.assign(new Error(message), code ? { code } : {});
+
+// "192.168.1.20", "pc.local:5961", "[fe80::1]:5960" -> { host, port }
+function parseLanAddress(address) {
+  const a = String(address || '').trim();
+  let m = /^\[([^\]]+)\](?::(\d+))?$/.exec(a);
+  if (m) return { host: m[1], port: Number(m[2]) || PORT };
+  m = /^([^:]+)(?::(\d+))?$/.exec(a);
+  if (m) return { host: m[1], port: Number(m[2]) || PORT };
+  return { host: a, port: PORT };
+}
+
+class WebRtcSession extends RemoteSession {
+  static get kind() {
+    return 'remote';
+  }
+
+  // opts: { sid, address, connections, identity, ask(channel, req), createSocket? }
+  constructor(opts) {
+    super(opts);
+    this.address = String(opts.address || '').trim();
+    Object.assign(this, parseLanAddress(this.address));
+    this.ws = null;
+    this.signer = null;
+    this.closedByUs = false;
+  }
+
+  connect() {
+    const { identity, connections, ask, sid } = this.opts;
+    const url = `ws://${this.host.includes(':') ? `[${this.host}]` : this.host}:${this.port}/`;
+    const ws = (this.opts.createSocket || ((u) => new WebSocket(u, { handshakeTimeout: 8000, maxPayload: 256 * 1024 })))(url);
+    this.ws = ws;
+    const myNonce = nonce();
+    let hostKey = null;
+    let hostName = '';
+    let stage = 'challenge';
+
+    return new Promise((resolve, reject) => {
+      const fail = (e) => {
+        if (stage === 'done') return;
+        stage = 'done';
+        this.closedByUs = true;
+        try {
+          ws.close();
+        } catch {}
+        reject(e);
+      };
+      ws.on('error', (e) => {
+        const m = /ECONNREFUSED/.test(e.message)
+          ? `${this.host} isn't sharing. Turn on "Share this PC" in ViewCraft there.`
+          : /ETIMEDOUT|EHOSTUNREACH|ENETUNREACH|ENOTFOUND|EAI_AGAIN|timed out/i.test(e.message)
+            ? `Could not reach ${this.host}. Check that it's on and on the same network.`
+            : e.message;
+        fail(err(m));
+      });
+      ws.on('close', (code, reasonBuf) => {
+        if (stage !== 'done') return fail(err(reasonBuf.toString() === 'busy' ? 'Someone else is already connected to that PC.' : 'The other PC closed the connection.'));
+        if (!this.closedByUs) this.emit('closed', this.byeReason || 'The connection to the other PC was lost.', { final: !!this.byeReason });
+      });
+      ws.on('message', async (raw) => {
+        let msg;
+        try {
+          msg = JSON.parse(raw);
+        } catch {
+          return fail(err('The other PC sent something unexpected.'));
+        }
+        if (stage === 'challenge') {
+          if (msg.type !== 'challenge' || typeof msg.nonce !== 'string' || !msg.publicKey) return fail(err("That isn't a ViewCraft PC."));
+          if (msg.version !== VERSION) return fail(err('That PC runs a different version of ViewCraft. Update both to the latest version.'));
+          hostKey = msg.publicKey;
+          hostName = String(msg.name || this.host).slice(0, 64);
+          // Like the VNC certificate check: remember the PC's key the first time, warn if it changes.
+          const known = connections.findByAddress(this.address, 'remote');
+          if (known && known.hostKey && known.hostKey !== hostKey) {
+            stage = 'confirm';
+            const go = await ask('session:confirm', {
+              sid,
+              title: "This PC's identity changed",
+              message: `${hostName} is showing a different security key than last time (now ${fingerprint(hostKey)}). That's expected if ViewCraft was reinstalled there, but it can also mean someone is intercepting the connection. Only continue if you know why it changed.`,
+              yes: 'Connect anyway',
+              no: 'Cancel',
+              danger: true,
+            });
+            if (!go) return fail(err('Cancelled.', 'CANCELLED'));
+          }
+          stage = 'welcome';
+          this.send({ type: 'hello', name: identity.name, publicKey: identity.publicKey, sig: identity.sign(HELLO + msg.nonce), nonce: myNonce });
+          this.signer = new SignalSigner(identity, hostKey, `${msg.nonce}.${myNonce}`);
+        } else if (stage === 'welcome') {
+          if (msg.type === 'denied') return fail(err(msg.reason || 'The other PC said no.', 'DENIED'));
+          if (msg.type !== 'welcome' || !verify(hostKey, WELCOME + myNonce, msg.sig)) return fail(err("The other PC's identity could not be checked."));
+          stage = 'consent';
+          this.emit('waiting', `Waiting for someone at ${hostName} to allow the connection…`);
+        } else if (stage === 'consent') {
+          if (msg.type === 'denied') return fail(err(msg.reason || 'The other PC said no.', 'DENIED'));
+          if (msg.type !== 'accepted') return;
+          stage = 'done';
+          try {
+            resolve(await this.connected(hostKey, hostName));
+          } catch (e) {
+            this.closedByUs = true;
+            ws.close();
+            reject(e);
+          }
+        } else if (msg.type === 'signal') {
+          const data = this.signer.open(msg);
+          if (!data) {
+            this.byeReason = 'A setup message failed its signature check.';
+            return ws.close();
+          }
+          this.emit('rtc', data);
+        } else if (msg.type === 'bye') {
+          this.byeReason = msg.reason || 'The other PC ended the session.';
+        }
+      });
+    });
+  }
+
+  async connected(hostKey, hostName) {
+    const { connections } = this.opts;
+    const id = await connections.remember({ address: this.address, name: hostName, kind: 'remote', hostKey });
+    const saved = connections.find(id) || {};
+    this.connectionId = id;
+    this.title = saved.name || hostName;
+    return {
+      kind: 'remote',
+      view: 'video',
+      security: 'webrtc',
+      host: this.host,
+      port: this.port,
+      address: this.address,
+      id,
+      name: hostName,
+      title: this.title,
+      fingerprint: fingerprint(hostKey),
+      width: 0,
+      height: 0,
+      scale: saved.scale || 'fit',
+      quality: saved.quality || 'balanced',
+      viewOnly: !!saved.viewOnly,
+      screen: 'all',
+      ssh: false,
+    };
+  }
+
+  send(obj) {
+    if (this.ws && this.ws.readyState === 1) this.ws.send(JSON.stringify(obj));
+  }
+
+  // From the renderer's RTCPeerConnection to the host.
+  rtc(data) {
+    if (this.signer) this.send(this.signer.wrap(data));
+  }
+
+  setQuality(preset) {
+    this.rtc({ quality: preset });
+  }
+
+  // The renderer measures WebRTC itself.
+  stats() {
+    return null;
+  }
+
+  async files() {
+    throw new Error('File transfer with ViewCraft PCs is coming in a later version.');
+  }
+
+  close() {
+    this.closedByUs = true;
+    if (!this.ws) return;
+    this.send({ type: 'bye' });
+    try {
+      this.ws.close(1000);
+    } catch {}
+  }
+}
+
+module.exports = { WebRtcSession, parseLanAddress };

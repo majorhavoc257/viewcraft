@@ -19,16 +19,17 @@ class Connections {
   list() {
     return this.all()
       .sort((a, b) => (b.lastUsed || 0) - (a.lastUsed || 0))
-      .map(({ secret, certFingerprint, sshHostKey, ...c }) => ({ ...c, hasPassword: !!secret }));
+      .map(({ secret, certFingerprint, sshHostKey, hostKey, ...c }) => ({ ...c, kind: c.kind || 'vnc', hasPassword: !!secret }));
   }
 
   find(id) {
     return this.all().find((c) => c.id === id) || null;
   }
 
-  findByAddress(address) {
+  // A VNC server and a ViewCraft PC can share an address, so the kind is part of the key.
+  findByAddress(address, kind = 'vnc') {
     const key = normalise(address);
-    return this.all().find((c) => normalise(c.address) === key) || null;
+    return this.all().find((c) => normalise(c.address) === key && (c.kind || 'vnc') === kind) || null;
   }
 
   save(list) {
@@ -53,13 +54,15 @@ class Connections {
   }
 
   // Called after a successful connection.
-  async remember({ address, name, username, password, rememberPassword, certFingerprint }) {
+  async remember({ address, name, username, password, rememberPassword, certFingerprint, kind = 'vnc', hostKey }) {
     const list = this.all();
-    let c = list.find((x) => normalise(x.address) === normalise(address));
+    let c = list.find((x) => normalise(x.address) === normalise(address) && (x.kind || 'vnc') === kind);
     if (!c) {
       c = { id: crypto.randomUUID(), address, name: '', username: '', scale: 'fit', created: Date.now() };
+      if (kind !== 'vnc') c.kind = kind;
       list.push(c);
     }
+    if (hostKey) c.hostKey = hostKey;
     if (!c.name && name) c.name = name;
     if (username) c.username = username;
     if (certFingerprint) c.certFingerprint = certFingerprint;
