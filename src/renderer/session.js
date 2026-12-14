@@ -86,7 +86,7 @@
     }
 
     startVideo() {
-      const pc = new RTCPeerConnection({ iceServers: this.info.iceServers || [] });
+      const pc = new RTCPeerConnection({ iceServers: this.info.iceServers || [], iceTransportPolicy: this.info.iceTransportPolicy || 'all' });
       this.pc = pc;
       this.rtcChain = Promise.resolve();
       const video = document.createElement('video');

@@ -38,7 +38,7 @@
     } catch {}
   }
 
-  helper.on('host:start', async ({ sourceId, width, height, quality, iceServers }) => {
+  helper.on('host:start', async ({ sourceId, width, height, quality, iceServers, relayOnly }) => {
     try {
       const stream = await navigator.mediaDevices.getUserMedia({
         audio: false,
@@ -53,7 +53,7 @@
         },
       });
       track = stream.getVideoTracks()[0];
-      pc = new RTCPeerConnection({ iceServers: iceServers || [] });
+      pc = new RTCPeerConnection({ iceServers: iceServers || [], iceTransportPolicy: relayOnly ? 'relay' : 'all' });
       const transceiver = pc.addTransceiver(track, { direction: 'sendonly', streams: [stream] });
       sender = transceiver.sender;
       preferCodecs(transceiver);

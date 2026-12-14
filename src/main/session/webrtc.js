@@ -7,6 +7,7 @@ const WebSocket = require('ws');
 const { RemoteSession } = require('./base');
 const { verify, fingerprint } = require('../identity');
 const { PORT, VERSION, HELLO, WELCOME, nonce, SignalSigner } = require('../rtc/lan');
+const { parseId, formatId } = require('../rtc/signaling');
 
 const err = (message, code) => Object.assign(new Error(message), code ? { code } : {});
 
@@ -25,21 +26,44 @@ class WebRtcSession extends RemoteSession {
     return 'remote';
   }
 
-  // opts: { sid, address, connections, identity, ask(channel, req), createSocket? }
+  // opts: { sid, address, connections, identity, ask(channel, req), signaling?, createSocket? }
+  // address: a 9-digit ID (through the signaling server, from anywhere) or a home-network address.
   constructor(opts) {
     super(opts);
-    this.address = String(opts.address || '').trim();
-    Object.assign(this, parseLanAddress(this.address));
+    this.peerId = parseId(opts.address);
+    this.address = this.peerId ? formatId(this.peerId) : String(opts.address || '').trim();
+    if (this.peerId) Object.assign(this, { host: `ID ${this.address}`, port: 0 });
+    else Object.assign(this, parseLanAddress(this.address));
     this.ws = null;
     this.signer = null;
     this.closedByUs = false;
   }
 
-  connect() {
-    const { identity, connections, ask, sid } = this.opts;
-    const url = `ws://${this.host.includes(':') ? `[${this.host}]` : this.host}:${this.port}/`;
-    const ws = (this.opts.createSocket || ((u) => new WebSocket(u, { handshakeTimeout: 8000, maxPayload: 256 * 1024 })))(url);
+  async connect() {
+    let ws;
+    let expectKey = null;
+    if (this.peerId) {
+      const sig = this.opts.signaling;
+      if (!sig) throw err('Connecting by ID needs your ViewCraft server. Set it up under This PC on the home screen.');
+      let found;
+      try {
+        found = await sig.lookup(this.peerId);
+      } catch (e) {
+        throw err(e.code === 'not-found' ? `No PC has the ID ${this.address}. Check the number.` : e.message);
+      }
+      if (!found.online) throw err(`${found.name || this.address} is offline. ViewCraft has to be open there with Share this PC on.`);
+      expectKey = found.publicKey;
+      ws = sig.openChannel(this.peerId);
+    } else {
+      const url = `ws://${this.host.includes(':') ? `[${this.host}]` : this.host}:${this.port}/`;
+      ws = (this.opts.createSocket || ((u) => new WebSocket(u, { handshakeTimeout: 8000, maxPayload: 256 * 1024 })))(url);
+    }
     this.ws = ws;
+    return this.handshake(ws, expectKey);
+  }
+
+  handshake(ws, expectKey) {
+    const { identity, connections, ask, sid } = this.opts;
     const myNonce = nonce();
     let hostKey = null;
     let hostName = '';
@@ -64,7 +88,20 @@ class WebRtcSession extends RemoteSession {
         fail(err(m));
       });
       ws.on('close', (code, reasonBuf) => {
-        if (stage !== 'done') return fail(err(reasonBuf.toString() === 'busy' ? 'Someone else is already connected to that PC.' : 'The other PC closed the connection.'));
+        const why = reasonBuf.toString();
+        if (stage !== 'done') {
+          return fail(
+            err(
+              why === 'busy'
+                ? 'Someone else is already connected to that PC.'
+                : why === 'not-sharing'
+                  ? 'That PC has Share this PC turned off.'
+                  : why === 'offline'
+                    ? 'That PC just went offline.'
+                    : 'The other PC closed the connection.',
+            ),
+          );
+        }
         if (!this.closedByUs) this.emit('closed', this.byeReason || 'The connection to the other PC was lost.', { final: !!this.byeReason });
       });
       ws.on('message', async (raw) => {
@@ -77,6 +114,7 @@ class WebRtcSession extends RemoteSession {
         if (stage === 'challenge') {
           if (msg.type !== 'challenge' || typeof msg.nonce !== 'string' || !msg.publicKey) return fail(err("That isn't a ViewCraft PC."));
           if (msg.version !== VERSION) return fail(err('That PC runs a different version of ViewCraft. Update both to the latest version.'));
+          if (expectKey && msg.publicKey !== expectKey) return fail(err("That PC's key doesn't match what your server knows about it."));
           hostKey = msg.publicKey;
           hostName = String(msg.name || this.host).slice(0, 64);
           // Like the VNC certificate check: remember the PC's key the first time, warn if it changes.
@@ -130,6 +168,9 @@ class WebRtcSession extends RemoteSession {
     const { connections } = this.opts;
     const id = await connections.remember({ address: this.address, name: hostName, kind: 'remote', hostKey });
     const saved = connections.find(id) || {};
+    const sig = this.opts.signaling;
+    const iceServers = sig ? await sig.iceServers() : [];
+    const relayOnly = !!(sig && sig.status().relayOnly && iceServers.some((s) => s.username));
     this.connectionId = id;
     this.title = saved.name || hostName;
     return {
@@ -143,6 +184,9 @@ class WebRtcSession extends RemoteSession {
       name: hostName,
       title: this.title,
       fingerprint: fingerprint(hostKey),
+      iceServers,
+      iceTransportPolicy: relayOnly ? 'relay' : 'all',
+      via: this.peerId ? 'server' : 'lan',
       width: 0,
       height: 0,
       scale: saved.scale || 'fit',

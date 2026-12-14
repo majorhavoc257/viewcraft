@@ -280,3 +280,9 @@ button, input, select, textarea { font: inherit; color: inherit; }
 /* ---------- Direct / Relayed badge next to the stats ---------- */
 .pill.path.direct { color: var(--ok); background: color-mix(in srgb, var(--ok) 13%, transparent); }
 .pill.path.relayed { color: var(--warn); background: color-mix(in srgb, var(--warn) 14%, transparent); }
+
+.this-pc-id { font-size: 20px; font-weight: 600; letter-spacing: 0.5px; font-variant-numeric: tabular-nums; user-select: text; }
+.this-pc-id .muted { font-size: 12px; font-weight: 500; letter-spacing: 0; color: var(--muted); margin-left: 6px; }
+.dot-state { display: inline-block; width: 7px; height: 7px; border-radius: 50%; margin-right: 5px; vertical-align: 1px; background: var(--muted); }
+.dot-state.online { background: var(--ok); }
+.dot-state.error { background: var(--warn); }

@@ -47,6 +47,7 @@ class HostService extends EventEmitter {
       error: this.error,
       control: this.ctx.injector.kind === 'none' ? this.ctx.injector.reason : '',
       peer: p && p.state !== 'asking' ? { name: p.name, fingerprint: p.fingerprint, address: p.address, state: p.state } : null,
+      server: this.ctx.serverStatus ? this.ctx.serverStatus() : null,
     };
   }
 
@@ -72,7 +73,7 @@ class HostService extends EventEmitter {
     return new Promise((resolve) => {
       const server = http.createServer((_req, res) => res.writeHead(426, { 'Content-Type': 'text/plain' }).end('ViewCraft'));
       this.wss = new WebSocketServer({ server, maxPayload: 256 * 1024 });
-      this.wss.on('connection', (ws, req) => this.accept(ws, req));
+      this.wss.on('connection', (ws, req) => this.accept(ws, { address: String(req.socket.remoteAddress || '').replace(/^::ffff:/, '') }));
       this.wss.on('error', () => {}); // the http server's 'error' below reports it
       server.on('error', (e) => {
         this.error = e.code === 'EADDRINUSE' ? `Port ${this.port()} is in use by another program.` : e.message;
@@ -107,10 +108,16 @@ class HostService extends EventEmitter {
     if (ws.readyState === ws.OPEN) ws.send(JSON.stringify(obj));
   }
 
-  accept(ws, req) {
+  // A viewer that came through the signaling server (already signed in there with its key).
+  acceptChannel(ch, from) {
+    if (!this.ctx.settings.get('share')) return ch.close(4000, 'not-sharing');
+    this.accept(ch, { address: `ID ${String(from.id).replace(/^(\d{3})(\d{3})(\d{3})$/, '$1 $2 $3')}`, viaKey: from.publicKey });
+  }
+
+  // ws: a WebSocket from the home network, or a signaling channel (same interface).
+  accept(ws, { address, viaKey }) {
     const id = this.ctx.identity;
     const myNonce = nonce();
-    const address = String(req.socket.remoteAddress || '').replace(/^::ffff:/, '');
     let peer = null;
     const timer = setTimeout(() => !peer && ws.close(4000, 'timeout'), 10000);
     ws.on('error', () => {});
@@ -123,7 +130,8 @@ class HostService extends EventEmitter {
       }
       if (!peer) {
         clearTimeout(timer);
-        if (msg.type !== 'hello' || !verify(msg.publicKey, HELLO + myNonce, msg.sig) || typeof msg.nonce !== 'string') {
+        const badKey = viaKey && msg.publicKey !== viaKey; // must be the key the server checked
+        if (msg.type !== 'hello' || badKey || !verify(msg.publicKey, HELLO + myNonce, msg.sig) || typeof msg.nonce !== 'string') {
           this.send(ws, { type: 'denied', reason: "The other PC's identity could not be checked." });
           return ws.close(4000, 'bad-hello');
         }
@@ -146,6 +154,7 @@ class HostService extends EventEmitter {
         if (data.quality && peer.capture) peer.capture.setQuality(data.quality);
         else if (peer.capture) peer.capture.signal(data);
       } else if (msg.type === 'bye') {
+        peer.left = true; // closed on purpose: no quick reconnect
         this.endPeer(null);
       }
     });
@@ -158,8 +167,11 @@ class HostService extends EventEmitter {
 
   async consent(peer) {
     let ok = false;
+    // The same viewer coming back within two minutes of a dropped connection doesn't need a new Allow.
+    const back = this.recent && this.recent.publicKey === peer.publicKey && Date.now() < this.recent.until;
+    this.recent = null;
     try {
-      ok = await Promise.race([
+      ok = back || await Promise.race([
         this.ctx.askConsent({ name: peer.name, fingerprint: peer.fingerprint, address: peer.address }),
         new Promise((r) => (peer.consentTimer = setTimeout(() => r(false), CONSENT_TIMEOUT))),
       ]);
@@ -178,14 +190,16 @@ class HostService extends EventEmitter {
     peer.state = 'connecting';
     this.send(peer.ws, { type: 'accepted' });
     this.ctx.showActive({ name: peer.name, fingerprint: peer.fingerprint });
-    const capture = this.ctx.openCapture({ quality: 'balanced' });
+    const iceServers = this.ctx.iceServers ? await this.ctx.iceServers().catch(() => []) : [];
+    if (this.peer !== peer) return;
+    const capture = this.ctx.openCapture({ quality: 'balanced', iceServers, relayOnly: !!this.ctx.relayOnly?.() });
     peer.capture = capture;
     capture.on('signal', (data) => this.send(peer.ws, peer.signer.wrap(data)));
     capture.on('input', (m) => this.input(peer, m));
     capture.on('state', (state) => {
       if (this.peer !== peer) return;
       if (state === 'connected') peer.state = 'connected';
-      if (state === 'failed' || state === 'closed') return this.endPeer('The connection was lost.');
+      if (state === 'failed' || state === 'closed') return this.endPeer('The connection was lost.', { grace: true });
       this.changed();
     });
     capture.on('error', (message) => this.endPeer(message));
@@ -210,10 +224,12 @@ class HostService extends EventEmitter {
   }
 
   // Ends the current viewer's session; reason goes to the viewer (null = they left).
-  endPeer(reason) {
+  endPeer(reason, { grace = false } = {}) {
     const p = this.peer;
     if (!p) return;
     this.peer = null;
+    // Lost (not ended by either person) after it was up: let the same viewer straight back in for a while.
+    if ((grace || (reason === null && !p.left)) && p.state === 'connected') this.recent = { publicKey: p.publicKey, until: Date.now() + 120000 };
     clearTimeout(p.consentTimer);
     this.ctx.injector.releaseAll();
     if (p.capture) {

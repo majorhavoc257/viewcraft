@@ -119,7 +119,7 @@ function createHostWindows({ icon, onDisconnectRequest }) {
     },
 
     // Opens the hidden window that captures the primary screen and talks WebRTC.
-    openCapture({ quality, iceServers }) {
+    openCapture({ quality, iceServers, relayOnly }) {
       const cap = new EventEmitter();
       const display = screen.getPrimaryDisplay();
       cap.target = physicalRect(display);
@@ -143,7 +143,7 @@ function createHostWindows({ icon, onDisconnectRequest }) {
             const sources = await desktopCapturer.getSources({ types: ['screen'], thumbnailSize: { width: 0, height: 0 } });
             const src = sources.find((s) => String(s.display_id) === String(display.id)) || sources[0];
             if (!src) throw new Error('No screen to share.');
-            if (!win.isDestroyed()) wc.send('host:start', { sourceId: src.id, width: cap.target.width, height: cap.target.height, quality, iceServers: iceServers || [] });
+            if (!win.isDestroyed()) wc.send('host:start', { sourceId: src.id, width: cap.target.width, height: cap.target.height, quality, iceServers: iceServers || [], relayOnly: !!relayOnly });
           } catch (err) {
             cap.emit('error', `Could not share the screen: ${err.message}`);
           }
