@@ -18,6 +18,7 @@ jobs:
       # Code signing turns on by itself once its secrets exist (see README "Code signing").
       HAS_AZURE_SIGNING: ${{ secrets.AZURE_CLIENT_ID != '' }}
       HAS_PFX_SIGNING: ${{ secrets.WIN_CSC_LINK != '' }}
+      HAS_RELEASES_TOKEN: ${{ secrets.RELEASES_TOKEN != '' }}
     steps:
       - uses: actions/checkout@v4
 
@@ -63,9 +64,10 @@ jobs:
           AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
           AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
 
-      - name: Upload installer
-        # Pull request checks only need to prove the installer builds; uploading every one filled the storage quota.
-        if: github.event_name != 'pull_request'
+      # Pushes to main publish straight from this job, so releases never need artifact storage (the account's
+      # Actions storage quota is small). Manual runs keep the installer as a 1-day artifact instead.
+      - name: Upload installer (manual runs)
+        if: github.event_name == 'workflow_dispatch'
         uses: actions/upload-artifact@v4
         with:
           name: ViewCraft-Setup
@@ -74,23 +76,15 @@ jobs:
             dist/*.exe.blockmap
             dist/latest.yml
           if-no-files-found: error
-          # Releases keep the installers; the artifact only has to outlive the publish job.
-          # Short retention keeps the account under GitHub's artifact storage quota.
           retention-days: 1
-
-  publish:
-    needs: windows
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    runs-on: ubuntu-latest
-    env:
-      HAS_RELEASES_TOKEN: ${{ secrets.RELEASES_TOKEN != '' }}
-      GH_TOKEN: ${{ github.token }}
-    steps:
-      - uses: actions/checkout@v4
 
       # A version with no release yet gets published; other pushes only build.
       - name: Check for a new version
         id: rel
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           v="v$(node -p "require('./package.json').version")"
           echo "tag=$v" >> "$GITHUB_OUTPUT"
@@ -98,17 +92,12 @@ jobs:
 
       - name: Release notes from CHANGELOG.md
         if: steps.rel.outputs.new == 'true'
+        shell: bash
+        env:
+          GITHUB_TAG: ${{ steps.rel.outputs.tag }}
         run: |
           node scripts/release-notes.js > notes.md
           { echo "**Windows:** download ViewCraft-Setup-${GITHUB_TAG#v}.exe. Installed copies of ViewCraft update by themselves."; echo; cat notes.md; } > public-notes.md
-        env:
-          GITHUB_TAG: ${{ steps.rel.outputs.tag }}
-
-      - uses: actions/download-artifact@v4
-        if: steps.rel.outputs.new == 'true'
-        with:
-          path: dist
-          merge-multiple: true
 
       - name: Publish release (this repo)
         if: steps.rel.outputs.new == 'true'
@@ -117,7 +106,10 @@ jobs:
           tag_name: ${{ steps.rel.outputs.tag }}
           target_commitish: ${{ github.sha }}
           name: ViewCraft ${{ steps.rel.outputs.tag }}
-          files: dist/*
+          files: |
+            dist/*.exe
+            dist/*.exe.blockmap
+            dist/latest.yml
           make_latest: true
           body_path: notes.md
 
@@ -132,5 +124,7 @@ jobs:
           tag_name: ${{ steps.rel.outputs.tag }}
           name: ViewCraft ${{ steps.rel.outputs.tag }}
           body_path: public-notes.md
-          files: dist/*
-          make_latest: true
+          files: |
+            dist/*.exe
+            dist/*.exe.blockmap
+            dist/latest.yml
