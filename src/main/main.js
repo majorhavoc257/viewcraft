@@ -261,6 +261,7 @@ app.whenReady().then(async () => {
     identity,
     settings,
     injector: createInjector(),
+    clipboard: { read: () => clipboard.readText(), write: (t) => clipboard.writeText(t) },
     iceServers: () => signaling.iceServers(),
     relayOnly: () => signaling.status().relayOnly,
     serverStatus: () => signaling.status(),

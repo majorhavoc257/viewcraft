@@ -106,6 +106,52 @@ class Sessions {
       const s = this.map.get(sid);
       if (s) s.session.key(down, keysym);
     });
+    on('session:clip-in', ({ sid, text }) => {
+      const s = this.map.get(sid);
+      if (s && s.session.clipIn && typeof text === 'string') s.session.clipIn(text);
+    });
+    // ---- Local files for transfers the renderer runs itself (ViewCraft PCs, over WebRTC) ----
+    this.writers = new Map();
+    this.writerSeq = 0;
+    handle('local:write-open', async ({ name }) => {
+      const base = String(name || 'file').split(/[\\/]/).pop().replace(/[<>:"/\\|?*\u0000-\u001f]/g, '_').replace(/^\.+$/, '') || 'file';
+      const dl = this.ctx.downloads();
+      const ext = path.extname(base);
+      let p = path.join(dl, base);
+      for (let i = 2; fs.existsSync(p); i++) p = path.join(dl, `${base.slice(0, base.length - ext.length)} (${i})${ext}`);
+      const fd = await fs.promises.open(p, 'wx');
+      const h = ++this.writerSeq;
+      this.writers.set(h, { fd, path: p });
+      return { handle: h, path: p };
+    });
+    handle('local:write', async ({ handle: h, data }) => {
+      const w = this.writers.get(h);
+      if (!w) throw new Error('That download was closed.');
+      await w.fd.write(Buffer.from(data));
+      return true;
+    });
+    handle('local:write-close', async ({ handle: h, keep }) => {
+      const w = this.writers.get(h);
+      if (!w) return null;
+      this.writers.delete(h);
+      await w.fd.close();
+      if (!keep) await fs.promises.unlink(w.path).catch(() => {});
+      return w.path;
+    });
+    handle('local:stat', async ({ path: p }) => {
+      const st = await fs.promises.stat(p);
+      return { path: p, name: path.basename(p), size: st.size, file: st.isFile() };
+    });
+    handle('local:read', async ({ path: p, offset, length }) => {
+      const fh = await fs.promises.open(p, 'r');
+      try {
+        const buf = Buffer.alloc(Math.min(Number(length) || 65536, 262144));
+        const { bytesRead } = await fh.read(buf, 0, buf.length, Number(offset) || 0);
+        return buf.subarray(0, bytesRead);
+      } finally {
+        await fh.close();
+      }
+    });
     on('session:rtc', ({ sid, data }) => {
       const s = this.map.get(sid);
       if (s && s.session.rtc) s.session.rtc(data);
@@ -151,6 +197,7 @@ class Sessions {
       Promise.resolve(this.ctx.clipboard.writeText(text)).catch(() => {});
     });
     session.on('rtc', (data) => live() && send('session:rtc', { sid, data }));
+    session.on('clip-out', (text) => live() && send('session:clip-out', { sid, text }));
     session.on('waiting', (text) => live() && send('session:waiting', { sid, text }));
     session.on('closed', (reason, extra) => {
       if (!live()) return;

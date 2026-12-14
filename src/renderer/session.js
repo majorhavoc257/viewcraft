@@ -4,13 +4,149 @@
 (function () {
   let sidSeq = 0;
 
+  // Files on a ViewCraft PC, over the WebRTC "files" data channel. One operation at a time.
+  // Downloads are written to this PC's Downloads folder as they arrive; uploads are read from disk in chunks.
+  class RemoteFiles {
+    constructor(pc) {
+      this.pc = pc;
+      this.queue = Promise.resolve();
+      this.waiters = [];
+      this.sink = null; // binary chunks of a download in progress
+      this.ch = pc.createDataChannel('files', { ordered: true });
+      this.ch.binaryType = 'arraybuffer';
+      this.ready = new Promise((resolve, reject) => {
+        this.ch.onopen = resolve;
+        this.ch.onerror = () => reject(new Error('Could not open the file connection.'));
+      });
+      this.ch.onclose = () => {
+        for (const w of this.waiters.splice(0)) w.reject(new Error('The file connection closed.'));
+      };
+      this.ch.onmessage = (e) => {
+        if (typeof e.data !== 'string') return this.sink && this.sink(new Uint8Array(e.data));
+        let m;
+        try {
+          m = JSON.parse(e.data);
+        } catch {
+          return;
+        }
+        const i = this.waiters.findIndex((w) => w.op === m.op);
+        if (i < 0) return;
+        const [w] = this.waiters.splice(i, 1);
+        if (m.ok) w.resolve(m);
+        else w.reject(new Error(m.error || 'That didn\'t work on the other PC.'));
+      };
+    }
+
+    wait(op) {
+      return new Promise((resolve, reject) => this.waiters.push({ op, resolve, reject }));
+    }
+
+    run(fn) {
+      const p = this.queue.then(async () => {
+        await this.ready;
+        return fn();
+      });
+      this.queue = p.catch(() => {});
+      return p;
+    }
+
+    send(m) {
+      if (this.ch.readyState !== 'open') throw new Error('The file connection closed.');
+      this.ch.send(typeof m === 'string' || m instanceof Uint8Array ? m : JSON.stringify(m));
+    }
+
+    list(path) {
+      return this.run(async () => {
+        const r = this.wait('list');
+        this.send({ op: 'list', path });
+        return r;
+      });
+    }
+
+    // Saves a file from the other PC into Downloads; returns the local path.
+    download(path, onProgress) {
+      return this.run(async () => {
+        const head = this.wait('get');
+        const done = this.wait('get-done');
+        let local = null;
+        let got = 0;
+        let chain = Promise.resolve();
+        let opened = null;
+        this.sink = (chunk) => {
+          got += chunk.length;
+          chain = chain.then(async () => {
+            const w = await opened;
+            await api.call('local:write', { handle: w.handle, data: chunk });
+          });
+          if (onProgress && local) onProgress(got, local.size);
+        };
+        this.send({ op: 'get', path });
+        try {
+          local = await head;
+          opened = api.call('local:write-open', { name: local.name });
+          await done;
+          await chain;
+          this.sink = null;
+          return await api.call('local:write-close', { handle: (await opened).handle, keep: true });
+        } catch (e) {
+          this.sink = null;
+          done.catch(() => {});
+          this.waiters = this.waiters.filter((w) => w.op !== 'get-done');
+          if (opened) await opened.then((w) => api.call('local:write-close', { handle: w.handle, keep: false })).catch(() => {});
+          throw e;
+        }
+      });
+    }
+
+    // Sends a file from this PC (by path) into dir on the other PC (its Desktop if none); returns where it went.
+    upload(localPath, dir, onProgress) {
+      return this.run(async () => {
+        const st = await api.call('local:stat', { path: localPath });
+        if (!st.file) return null; // folders aren't sent
+        const opened = this.wait('put');
+        this.send({ op: 'put', dir, name: st.name });
+        await opened;
+        try {
+          for (let off = 0; off < st.size; ) {
+            const chunk = await api.call('local:read', { path: localPath, offset: off, length: 64 * 1024 });
+            if (!chunk.length) break;
+            if (this.ch.bufferedAmount > 1 << 20) {
+              await new Promise((r) => {
+                this.ch.bufferedAmountLowThreshold = 256 * 1024;
+                this.ch.onbufferedamountlow = () => r();
+              });
+            }
+            this.send(chunk);
+            off += chunk.length;
+            if (onProgress) onProgress(off, st.size);
+          }
+          const done = this.wait('put-done');
+          this.send({ op: 'put-done' });
+          return (await done).path;
+        } catch (e) {
+          if (this.ch.readyState === 'open') {
+            this.wait('put-cancel').catch(() => {});
+            this.send({ op: 'put-cancel' });
+          }
+          throw e;
+        }
+      });
+    }
+
+    close() {
+      try {
+        this.ch.close();
+      } catch {}
+    }
+  }
+
   class Session {
     constructor(address, hooks, kind = 'vnc') {
       this.sid = `s${++sidSeq}`;
       this.address = address;
       this.kind = kind; // 'vnc' (picture drawn from main-process updates) or 'remote' (WebRTC video)
       this.rtcEarly = [];
-      this.hooks = hooks; // { onStats(session), isFullscreen(), onCancelReconnect(session), onDropped(session, reason) }
+      this.hooks = hooks; // { onStats(session), isFullscreen(), onCancelReconnect(session), onDropped(session, reason), onRemote(session, msg) }
       this.info = null;
       this.scale = 'fit';
       this.viewOnly = false;
@@ -94,12 +230,42 @@
       video.playsInline = true;
       this.video = video;
       pc.ontrack = (e) => {
+        if (e.track.kind === 'audio') {
+          // The other PC's sound (when Sound is on). Its own element so the video stays muted.
+          if (!this.audio) this.audio = new Audio();
+          this.audio.srcObject = new MediaStream([e.track]);
+          this.audio.play().catch(() => {});
+          return;
+        }
         video.srcObject = e.streams[0] || new MediaStream([e.track]);
         video.play().catch(() => {});
         this.paintLoop();
       };
       pc.ondatachannel = (e) => {
-        if (e.channel.label === 'input') this.dc = e.channel;
+        if (e.channel.label !== 'input') return;
+        const dc = e.channel;
+        this.dc = dc;
+        dc.onopen = () => {
+          if (this.pendingClip !== undefined) this.sendClip(this.pendingClip);
+          if (this.wantSound) this.dcSend({ t: 'audio', on: true });
+        };
+        dc.onmessage = (ev) => {
+          let m;
+          try {
+            m = JSON.parse(ev.data);
+          } catch {
+            return;
+          }
+          if (m.t === 'clip' && typeof m.text === 'string') api.clipIn(this.sid, m.text);
+          else if (m.t === 'screens') {
+            this.remoteScreens = { list: m.list || [], current: m.current || 0 };
+            this.hooks.onRemote(this, m);
+          } else if (m.t === 'audio') {
+            this.sound = !!m.on;
+            if (!m.on && this.audio) this.audio.srcObject = null;
+            this.hooks.onRemote(this, m);
+          } else if (m.t === 'notice') this.hooks.onRemote(this, m);
+        };
       };
       pc.onicecandidate = (e) => e.candidate && api.rtc(this.sid, { cand: e.candidate.toJSON() });
       pc.onconnectionstatechange = () => {
@@ -170,8 +336,41 @@
       this.hooks.onStats(this);
     }
 
+    dcSend(msg) {
+      if (this.dc && this.dc.readyState === 'open') {
+        this.dc.send(JSON.stringify(msg));
+        return true;
+      }
+      return false;
+    }
+
+    // Local clipboard text for the other PC; held until the data channel opens.
+    sendClip(text) {
+      if (this.dcSend({ t: 'clip', text })) this.pendingClip = undefined;
+      else this.pendingClip = text;
+    }
+
+    setSound(on) {
+      this.wantSound = !!on;
+      this.dcSend({ t: 'audio', on: !!on });
+    }
+
+    pickRemoteScreen(index) {
+      this.dcSend({ t: 'screen', index });
+    }
+
+    get remoteFiles() {
+      if (!this.pc) throw new Error('Not connected.');
+      if (!this.files || this.files.pc !== this.pc) this.files = new RemoteFiles(this.pc);
+      return this.files;
+    }
+
     stopVideo() {
       clearInterval(this.rtcStats);
+      if (this.files) this.files.close();
+      this.files = null;
+      if (this.audio) this.audio.srcObject = null;
+      this.sound = false;
       if (this.pc) this.pc.close();
       if (this.video) this.video.srcObject = null;
       this.pc = null;
@@ -184,12 +383,12 @@
     // Input goes to the main process for VNC, straight over the data channel for WebRTC.
     sendPointer(mask, x, y) {
       if (!this.isVideo) return api.pointer(this.sid, mask, x, y);
-      if (this.dc && this.dc.readyState === 'open') this.dc.send(JSON.stringify({ t: 'p', m: mask, x: x / this.canvas.width, y: y / this.canvas.height }));
+      this.dcSend({ t: 'p', m: mask, x: x / this.canvas.width, y: y / this.canvas.height });
     }
 
     sendKey(down, keysym) {
       if (!this.isVideo) return api.key(this.sid, down, keysym);
-      if (this.dc && this.dc.readyState === 'open') this.dc.send(JSON.stringify({ t: 'k', d: down ? 1 : 0, s: keysym }));
+      this.dcSend({ t: 'k', d: down ? 1 : 0, s: keysym });
     }
 
     get title() {

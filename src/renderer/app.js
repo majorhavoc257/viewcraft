@@ -134,10 +134,15 @@
     $('btnViewOnly').title = s.viewOnly ? 'View only is on: click to control again' : 'View only (stop sending mouse and keyboard)';
     $('btnScale').innerHTML = icon(s.scale === 'fit' ? 'actual' : 'fit', 18);
     $('btnScale').title = s.scale === 'fit' ? 'Show at actual size' : 'Fit to window';
-    $('btnScreens').hidden = s.screens.length < 2;
+    $('btnScreens').hidden = (s.isVideo ? (s.remoteScreens || { list: [] }).list : s.screens).length < 2;
     $('btnRecord').innerHTML = icon(s.recording ? 'stop' : 'record', 18);
     $('btnRecord').classList.toggle('rec', !!s.recording);
-    $('btnFiles').hidden = !s.info.ssh;
+    $('btnFiles').hidden = !s.info.ssh && !s.isVideo;
+    $('btnFiles').title = s.isVideo ? 'Files on this PC' : 'Files (over SSH)';
+    $('btnSound').hidden = !s.isVideo;
+    $('btnSound').innerHTML = icon(s.sound ? 'sound' : 'soundOff', 18);
+    $('btnSound').classList.toggle('on', !!s.sound);
+    $('btnSound').title = s.sound ? "Sound is on: click to mute the other PC" : "Play the other PC's sound here";
     $('fsName').textContent = s.title;
     showStats(s);
   }
@@ -179,6 +184,12 @@
     isFullscreen: () => S.fullscreen,
     onStats: (s) => showStats(s),
     onCancelReconnect: (s) => closeSession(s),
+    // Messages from a ViewCraft PC: its monitors, sound state, problems.
+    onRemote: (s, m) => {
+      if (m.t === 'audio' && m.error) toast(m.error, 'err');
+      if (m.t === 'notice') toast(m.text, 'err');
+      if (S.active === s) syncToolbar();
+    },
     onDropped: (s, reason) => {
       api.call('session:disconnect', { sid: s.sid }).catch(() => {});
       onClosed({ sid: s.sid, reason });
@@ -573,6 +584,14 @@
   function screensMenu(anchor) {
     const s = S.active;
     if (!s) return;
+    if (s.isVideo) {
+      // A ViewCraft PC sends one monitor at a time; pick which.
+      const r = s.remoteScreens || { list: [], current: 0 };
+      return showMenu(
+        anchor,
+        r.list.map((sc, i) => ({ label: `Monitor ${i + 1}${sc.primary ? ' (main)' : ''} · ${sc.w} × ${sc.h}`, checked: r.current === i, action: () => s.pickRemoteScreen(i) })),
+      );
+    }
     showMenu(anchor, [
       { label: 'All monitors', checked: s.screen === 'all', action: () => setScreen('all') },
       ...s.screens.map((sc, i) => ({ label: `Monitor ${i + 1} (${sc.w} × ${sc.h})`, checked: s.screen === i, action: () => setScreen(i) })),
@@ -710,6 +729,7 @@
   // ---------------------------------------------------------------------------
   // Files over SFTP (for computers set to connect through SSH)
   // ---------------------------------------------------------------------------
+  // ViewCraft PCs: the same dialog, over the WebRTC connection (Windows paths, Up from "parent").
   async function openFiles(path) {
     const s = S.active;
     if (!s) return;
@@ -718,8 +738,10 @@
     $('filesTitle').textContent = `Files on ${s.title}`;
     $('filesBackdrop').hidden = false;
     try {
-      const r = await api.call('files:list', { sid: s.sid, path });
+      const r = s.isVideo ? await s.remoteFiles.list(path) : await api.call('files:list', { sid: s.sid, path });
+      const join = (name) => (s.isVideo ? `${r.path.replace(/[\\/]$/, '')}${r.sep || '\\'}${name}` : `${r.path.replace(/\/$/, '')}/${name}`);
       S.filesPath = r.path;
+      S.filesParent = s.isVideo ? r.parent || '' : r.path.replace(/\/[^/]+\/?$/, '') || '/';
       $('filesPath').textContent = r.path;
       const rows = r.entries
         .map((f, i) => `<tr class="clickable" data-i="${i}"><td>${icon(f.dir ? 'folder' : 'file', 16)}</td><td>${esc(f.name)}</td><td class="num">${f.dir ? '' : fmtSize(f.size)}</td><td class="num">${new Date(f.mtime * 1000).toLocaleString()}</td></tr>`)
@@ -728,9 +750,14 @@
       $('filesList').querySelectorAll('tr[data-i]').forEach((tr) =>
         tr.addEventListener('dblclick', async () => {
           const f = r.entries[Number(tr.dataset.i)];
-          if (f.dir) return openFiles(`${r.path.replace(/\/$/, '')}/${f.name}`);
-          const file = await api.call('files:download', { sid: s.sid, path: `${r.path.replace(/\/$/, '')}/${f.name}` });
-          if (file) toast(`Downloaded ${f.name}.`, 'ok', { label: 'Show', run: () => api.call('files:show', { file }) });
+          if (f.dir) return openFiles(join(f.name));
+          try {
+            if (s.isVideo) toast(`Downloading ${f.name}…`);
+            const file = s.isVideo ? await s.remoteFiles.download(join(f.name)) : await api.call('files:download', { sid: s.sid, path: join(f.name) });
+            if (file) toast(`Downloaded ${f.name}.`, 'ok', { label: 'Show', run: () => api.call('files:show', { file }) });
+          } catch (err) {
+            toast(err.message, 'err');
+          }
         })
       );
     } catch (err) {
@@ -744,9 +771,16 @@
     if (!paths.length) return;
     toast(`Uploading ${paths.length} file${paths.length === 1 ? '' : 's'}…`);
     try {
-      const r = await api.call('files:upload', { sid: s.sid, paths, dir });
-      toast(`Uploaded to ${r.dir}.`, 'ok');
-      if (!$('filesBackdrop').hidden) openFiles(r.dir);
+      let where;
+      if (s.isVideo) {
+        let last = '';
+        for (const p of paths) last = (await s.remoteFiles.upload(p, dir)) || last;
+        where = last.replace(/[\\/][^\\/]+$/, '');
+      } else {
+        where = (await api.call('files:upload', { sid: s.sid, paths, dir })).dir;
+      }
+      toast(`Uploaded to ${where}.`, 'ok');
+      if (!$('filesBackdrop').hidden && S.filesFor === s) openFiles(where);
     } catch (err) {
       toast(err.message, 'err');
     }
@@ -862,7 +896,13 @@
     $('fsExit').addEventListener('click', toggleFullscreen);
     $('btnFiles').addEventListener('click', () => openFiles());
     $('filesClose').addEventListener('click', () => ($('filesBackdrop').hidden = true));
-    $('filesUp').addEventListener('click', () => S.filesPath && openFiles(S.filesPath.replace(/\/[^/]+\/?$/, '') || '/'));
+    $('filesUp').addEventListener('click', () => S.filesParent && openFiles(S.filesParent));
+    $('btnSound').addEventListener('click', () => {
+      const s = S.active;
+      if (!s || !s.isVideo) return;
+      s.setSound(!s.sound);
+      if (!s.sound) toast(`Asking ${s.title} for its sound…`);
+    });
     $('filesUpload').addEventListener('click', async () => {
       const paths = await api.call('files:pick');
       if (paths && S.filesFor) uploadPaths(S.filesFor, paths, S.filesPath);
@@ -897,12 +937,13 @@
     window.addEventListener('blur', () => S.active && S.active.releaseKeys());
     window.addEventListener('resize', () => S.active && S.active.fit());
 
-    // Files dropped on the remote screen are uploaded (computers using SSH).
-    $('viewers').addEventListener('dragover', (e) => S.active && S.active.info.ssh && e.preventDefault());
+    // Files dropped on the remote screen are uploaded (ViewCraft PCs, and computers using SSH).
+    const canDrop = (s) => s && s.info && (s.info.ssh || s.isVideo);
+    $('viewers').addEventListener('dragover', (e) => canDrop(S.active) && e.preventDefault());
     $('viewers').addEventListener('drop', (e) => {
       e.preventDefault();
       const s = S.active;
-      if (!s || !s.info.ssh) return;
+      if (!canDrop(s)) return;
       const paths = [...e.dataTransfer.files].map((f) => api.pathForFile(f)).filter(Boolean);
       uploadPaths(s, paths, S.filesFor === s ? S.filesPath : undefined);
     });
@@ -931,6 +972,10 @@
       showStats(s);
     });
     api.onClosed(onClosed);
+    api.onClipOut(({ sid, text }) => {
+      const s = find(sid);
+      if (s) s.sendClip(text);
+    });
     api.onRtc(({ sid, data }) => {
       const s = find(sid);
       if (s) s.onRtc(data);

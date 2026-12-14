@@ -3,6 +3,7 @@
 const path = require('path');
 const { EventEmitter } = require('events');
 const { BrowserWindow, ipcMain, desktopCapturer, screen, nativeTheme } = require('electron');
+const { HostFiles } = require('./files');
 
 const PRELOAD = path.join(__dirname, '..', '..', 'helper-preload.js');
 const PAGE = (name) => path.join(__dirname, '..', '..', 'renderer', name);
@@ -17,6 +18,12 @@ function physicalRect(display) {
 function createHostWindows({ icon, onDisconnectRequest }) {
   let consentWin = null;
   let pendingAnswer = null;
+  const fsFor = new Map(); // capture window webContents id -> file operations
+  ipcMain.handle('host:fs', async (e, a) => {
+    const fn = fsFor.get(e.sender.id);
+    if (!fn) throw new Error('Not allowed.');
+    return fn(a || {});
+  });
 
   function consentWindow(mode) {
     const wa = screen.getPrimaryDisplay().workArea;
@@ -121,8 +128,19 @@ function createHostWindows({ icon, onDisconnectRequest }) {
     // Opens the hidden window that captures the primary screen and talks WebRTC.
     openCapture({ quality, iceServers, relayOnly }) {
       const cap = new EventEmitter();
-      const display = screen.getPrimaryDisplay();
+      // Monitors, primary first; the viewer can switch between them.
+      const primary = screen.getPrimaryDisplay();
+      const displays = [primary, ...screen.getAllDisplays().filter((d) => d.id !== primary.id)];
+      let display = primary;
       cap.target = physicalRect(display);
+      const files = new HostFiles();
+      const screensList = () => displays.map((d, i) => ({ index: i, w: physicalRect(d).width, h: physicalRect(d).height, primary: d.id === primary.id, label: d.label || '' }));
+      const sourceFor = async (d) => {
+        const sources = await desktopCapturer.getSources({ types: ['screen'], thumbnailSize: { width: 0, height: 0 } });
+        const src = sources.find((s) => String(s.display_id) === String(d.id)) || (d.id === primary.id ? sources[0] : null);
+        if (!src) throw new Error('No screen to share.');
+        return src;
+      };
       const win = new BrowserWindow({
         show: false,
         width: 320,
@@ -140,21 +158,50 @@ function createHostWindows({ icon, onDisconnectRequest }) {
         'host:ready': async (e) => {
           if (!mine(e)) return;
           try {
-            const sources = await desktopCapturer.getSources({ types: ['screen'], thumbnailSize: { width: 0, height: 0 } });
-            const src = sources.find((s) => String(s.display_id) === String(display.id)) || sources[0];
-            if (!src) throw new Error('No screen to share.');
-            if (!win.isDestroyed()) wc.send('host:start', { sourceId: src.id, width: cap.target.width, height: cap.target.height, quality, iceServers: iceServers || [], relayOnly: !!relayOnly });
+            const src = await sourceFor(display);
+            if (!win.isDestroyed()) wc.send('host:start', { sourceId: src.id, width: cap.target.width, height: cap.target.height, quality, iceServers: iceServers || [], relayOnly: !!relayOnly, screens: screensList(), current: 0 });
           } catch (err) {
             cap.emit('error', `Could not share the screen: ${err.message}`);
           }
         },
       };
       for (const [ch, fn] of Object.entries(handlers)) ipcMain.on(ch, fn);
+      // Files for the viewer, through the capture window's "files" data channel.
+      const fsOps = {
+        list: (a) => files.list(a.path),
+        stat: (a) => files.stat(a.path),
+        read: (a) => files.read(a.path, a.offset, a.length),
+        open: (a) => files.openWrite(a.dir, a.name),
+        write: (a) => files.write(a.handle, a.data),
+        close: (a) => files.closeWrite(a.handle, a.keep !== false),
+      };
+      fsFor.set(wc.id, (a) => {
+        const fn = fsOps[a.op];
+        if (!fn) throw new Error('Unknown file operation.');
+        return fn(a);
+      });
       win.loadFile(PAGE('host.html'));
       cap.signal = (data) => !win.isDestroyed() && wc.send('host:signal', data);
       cap.setQuality = (p) => !win.isDestroyed() && wc.send('host:quality', p);
+      cap.send = (msg) => !win.isDestroyed() && wc.send('host:send', msg); // to the viewer on the input channel
+      cap.setAudio = (on) => !win.isDestroyed() && wc.send('host:audio', !!on);
+      cap.switchScreen = async (index) => {
+        const d = displays[index];
+        if (!d || d === display) return;
+        try {
+          const src = await sourceFor(d);
+          display = d;
+          cap.target = physicalRect(d);
+          if (!win.isDestroyed()) wc.send('host:switch', { sourceId: src.id, width: cap.target.width, height: cap.target.height, current: index });
+        } catch (err) {
+          cap.send({ t: 'notice', text: `Could not switch monitors: ${err.message}` });
+        }
+      };
+      const wcId = wc.id;
       cap.close = () => {
         for (const [ch, fn] of Object.entries(handlers)) ipcMain.removeListener(ch, fn);
+        fsFor.delete(wcId);
+        files.closeAll().catch(() => {});
         if (!win.isDestroyed()) win.destroy();
       };
       return cap;

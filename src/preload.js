@@ -22,6 +22,9 @@ contextBridge.exposeInMainWorld('api', {
   // WebRTC setup messages between this window's RTCPeerConnection and the other PC.
   rtc: (sid, data) => ipcRenderer.send('session:rtc', { sid, data }),
   onRtc: (fn) => on('session:rtc', fn),
+  // Clipboard text for ViewCraft PCs, which travels on the WebRTC data channel.
+  clipIn: (sid, text) => ipcRenderer.send('session:clip-in', { sid, text }),
+  onClipOut: (fn) => on('session:clip-out', fn),
   onWaiting: (fn) => on('session:waiting', fn),
   onHostStatus: (fn) => on('host:status', fn),
   onUpdate: (fn) => on('session:update', fn),

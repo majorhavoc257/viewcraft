@@ -215,8 +215,18 @@ class WebRtcSession extends RemoteSession {
     return null;
   }
 
+  // Clipboard text goes over the WebRTC data channel, which the renderer owns.
+  clipboard(text) {
+    this.emit('clip-out', text);
+  }
+
+  clipIn(text) {
+    this.emit('clipboard', String(text || ''));
+  }
+
+  // Files go over the WebRTC "files" data channel in the renderer (see RemoteFiles), not through here.
   async files() {
-    throw new Error('File transfer with ViewCraft PCs is coming in a later version.');
+    throw new Error('Files with ViewCraft PCs go over the video connection.');
   }
 
   close() {
