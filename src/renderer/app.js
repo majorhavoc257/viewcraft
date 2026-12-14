@@ -318,6 +318,7 @@
     $('loginIcon').innerHTML = icon('lock', 18);
     $('loginTitle').textContent = ssh ? 'SSH login' : mac ? 'Log in to the Mac' : un ? 'Unattended access' : 'Log in';
     $('loginCancel').textContent = un ? 'Ask instead' : 'Cancel';
+    $('loginSubmit').textContent = un ? 'Connect' : 'Log in';
     $('loginSub').textContent = un
       ? `${req.host} has unattended access. Type its password to connect now, or click Ask instead to have someone there allow you.`
       : ssh
@@ -868,6 +869,7 @@
     S.settings = await api.call('settings:get');
     const info = await api.call('app:info');
     applyTheme();
+    if (info.updatedFrom) setTimeout(() => toast(`ViewCraft was updated to ${info.version}.`, 'ok', { label: "What's new", run: () => api.call('app:whats-new') }), 1200);
     window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', applyTheme);
 
     $('brandMark').innerHTML = icon('monitor', 16);
