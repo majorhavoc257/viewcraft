@@ -160,7 +160,10 @@ handle('settings:set', (patch) => {
   settings.set(safe);
   return publicSettings();
 });
-handle('app:info', () => ({ version: app.getVersion(), dark: nativeTheme.shouldUseDarkColors }));
+// "updated": the version this copy ran last time, when that was older (once per update).
+let updatedFrom = null;
+handle('app:info', () => ({ version: app.getVersion(), dark: nativeTheme.shouldUseDarkColors, updatedFrom }));
+handle('app:whats-new', () => shell.openExternal(`https://github.com/majorhavoc257/viewcraft-releases/releases/tag/v${app.getVersion()}`));
 
 function send(channel, payload) {
   if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(channel, payload);
@@ -291,6 +294,9 @@ handle('update:install', () => {
 app.whenReady().then(async () => {
   if (!gotLock) return;
   settings = new Settings(app.getPath('userData'));
+  const last = settings.get('lastVersion');
+  if (last && last !== app.getVersion()) updatedFrom = last;
+  if (last !== app.getVersion()) settings.set({ lastVersion: app.getVersion() });
   const vault = {
     available: () => safeStorage.isAsyncEncryptionAvailable(),
     encrypt: async (text) => (await safeStorage.encryptStringAsync(text)).toString('base64'),

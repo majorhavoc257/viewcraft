@@ -1,18 +1,30 @@
 # ViewCraft
 
-A simple VNC viewer for Windows, in the same style as ZipCraft. It connects to any standard VNC server: Raspberry Pi
-(RealVNC, TigerVNC, wayvnc), Mac Screen Sharing, and Windows servers like TightVNC and UltraVNC.
+Remote desktop for your Windows PCs, and a VNC viewer, in one app with ZipCraft's look.
+
+- **ViewCraft PCs**: two PCs running ViewCraft connect to each other, on the home network by address or from anywhere
+  by a 9-digit ID through your own small server (Unraid). Screen over WebRTC, end-to-end encrypted, with clipboard,
+  files, monitor choice, sound and unattended access. See "Share this PC" and "Connect from anywhere by ID" below.
+- **VNC servers**: any standard VNC server: Raspberry Pi (RealVNC, TigerVNC, wayvnc), Mac Screen Sharing, and Windows
+  servers like TightVNC and UltraVNC.
+
+Download the installer from the latest release. Installed copies update themselves, and say what's new after an
+update. Changes are listed in [CHANGELOG.md](CHANGELOG.md).
 
 ## Status
 
-| Step | What | State |
+| Phase | What | Version |
 | --- | --- | --- |
-| 1 | Project, look, Windows installer build | Done |
-| 2 | VNC engine: connect, log in, see the screen, mouse and keyboard | Done |
-| 3 | Saved connections, clipboard sync, fullscreen, scaling options | Done |
-| 4 | Reconnect, certificate check, polish | Done |
+| VNC 1-4 | VNC viewer: engine, saved computers, tabs, SSH, files, recording, auto-updates | 1.0-1.3 |
+| 1 | Signaling server and TURN (coturn) for Unraid | server |
+| 2 | Session layer split by protocol | 1.3.1 |
+| 3 | Share this PC on the home network | 1.4.0 |
+| 4 | Connect from anywhere by ID, relay fallback, reconnect | 1.5.0 |
+| 5 | Clipboard, files, monitors, sound | 1.6.0 |
+| 6 | Unattended access | 1.7.0 |
+| 7 | Changelog, release notes, installer and README polish | 1.8.0 |
 
-## What works
+## VNC servers: what works
 
 - Connect, see the remote screen and use mouse, wheel and keyboard.
 - Every computer you connect to is saved on the home screen. Tick "Remember password" to store the password,
@@ -171,6 +183,11 @@ npm run dist     # build the Windows installer into dist/
 
 Every push to `main` builds the installer on GitHub Actions (the run's **ViewCraft-Setup** artifact).
 To publish a release, bump `version` in `package.json` and push to `main`: the build publishes the installer as release `vX.Y.Z` when that release doesn't exist yet.
+
+### Releases
+
+Bump `version` in `package.json` and add a section for it at the top of `CHANGELOG.md`; pushing to `main` builds the
+installer and publishes the release, with that section as the release notes (`scripts/release-notes.js`).
 
 ### Auto-updates
 

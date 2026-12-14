@@ -1,8 +1,8 @@
 {
   "name": "viewcraft",
   "productName": "ViewCraft",
-  "version": "1.7.0",
-  "description": "A simple VNC viewer and remote desktop for Windows",
+  "version": "1.8.0",
+  "description": "ViewCraft: remote desktop between your Windows PCs (by ID, through your own server) and a VNC viewer",
   "main": "src/main/main.js",
   "author": "Daniel",
   "license": "UNLICENSED",
@@ -43,7 +43,9 @@
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
       "shortcutName": "ViewCraft",
-      "artifactName": "ViewCraft-Setup-${version}.exe"
+      "artifactName": "ViewCraft-Setup-${version}.exe",
+      "include": "build/installer.nsh",
+      "runAfterFinish": true
     },
     "publish": [
       {

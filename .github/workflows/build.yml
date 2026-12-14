@@ -96,6 +96,14 @@ jobs:
           echo "tag=$v" >> "$GITHUB_OUTPUT"
           if gh release view "$v" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then echo "new=false" >> "$GITHUB_OUTPUT"; else echo "new=true" >> "$GITHUB_OUTPUT"; fi
 
+      - name: Release notes from CHANGELOG.md
+        if: steps.rel.outputs.new == 'true'
+        run: |
+          node scripts/release-notes.js > notes.md
+          { echo "**Windows:** download ViewCraft-Setup-${GITHUB_TAG#v}.exe. Installed copies of ViewCraft update by themselves."; echo; cat notes.md; } > public-notes.md
+        env:
+          GITHUB_TAG: ${{ steps.rel.outputs.tag }}
+
       - uses: actions/download-artifact@v4
         if: steps.rel.outputs.new == 'true'
         with:
@@ -111,7 +119,7 @@ jobs:
           name: ViewCraft ${{ steps.rel.outputs.tag }}
           files: dist/*
           make_latest: true
-          generate_release_notes: true
+          body_path: notes.md
 
       # Public copy that installed apps check for updates. Turns on once the public
       # majorhavoc257/viewcraft-releases repo and the RELEASES_TOKEN secret exist.
@@ -123,9 +131,6 @@ jobs:
           token: ${{ secrets.RELEASES_TOKEN }}
           tag_name: ${{ steps.rel.outputs.tag }}
           name: ViewCraft ${{ steps.rel.outputs.tag }}
-          body: |
-            **Windows:** download ViewCraft-Setup-${{ steps.rel.outputs.tag }}.exe (the file name has no "v").
-
-            Installed copies of ViewCraft check for updates by themselves.
+          body_path: public-notes.md
           files: dist/*
           make_latest: true
