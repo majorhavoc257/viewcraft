@@ -14,10 +14,10 @@ Download the installer from the latest release. Installed copies update themselv
 
 | Page | What it covers |
 | --- | --- |
-| [[Server setup on Unraid]] | The signaling container and coturn, step by step with Docker Compose Manager |
-| [[Access from outside your home]] | Port forwarding, a domain or DuckDNS name, https with Nginx Proxy Manager, SWAG or Cloudflare Tunnel |
-| [[Connecting your PCs]] | Enrollment code, the 9-digit ID, Share this PC, unattended access |
-| [[Troubleshooting]] | Health page, logs, common problems and the management commands |
+| [Server setup on Unraid](Server-setup-on-Unraid.md) | The signaling container and coturn, step by step with Docker Compose Manager |
+| [Access from outside your home](Access-from-outside-your-home.md) | Port forwarding, a domain or DuckDNS name, https with Nginx Proxy Manager, SWAG or Cloudflare Tunnel |
+| [Connecting your PCs](Connecting-your-PCs.md) | Enrollment code, the 9-digit ID, Share this PC, unattended access |
+| [Troubleshooting](Troubleshooting.md) | Health page, logs, common problems and the management commands |
 
 ## How the pieces fit
 

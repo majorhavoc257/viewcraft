@@ -5,7 +5,7 @@ To connect by ID when you're away from home, two things must be reachable from t
 2. **coturn**, on its own ports, forwarded straight from the router. TURN can't go through a reverse proxy or
    Cloudflare.
 
-Do [[Server setup on Unraid]] first.
+Do [Server setup on Unraid](Server-setup-on-Unraid.md) first.
 
 ## Step 1: a name for your home
 
@@ -114,4 +114,4 @@ With a phone on mobile data (Wi-Fi off), open `https://viewcraft.example.com`: y
 a real connection from a PC on another network, like a phone hotspot. The status bar says **Direct** or **Relayed**;
 both are fine. Relayed means coturn is doing its job.
 
-Next: [[Connecting your PCs]].
+Next: [Connecting your PCs](Connecting-your-PCs.md).

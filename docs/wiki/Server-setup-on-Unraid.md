@@ -1,6 +1,6 @@
 This page sets up the ViewCraft server on Unraid: the **signaling** container and **coturn** (TURN), as one stack in
 the Docker Compose Manager plugin. It takes about 15 minutes. Getting at it from outside your home is on
-[[Access from outside your home]]; do this page first.
+[Access from outside your home](Access-from-outside-your-home.md); do this page first.
 
 You only need the server for **connect by ID**. Two PCs on the same home network can always connect by address
 with **Share this PC**, no server needed.
@@ -11,7 +11,7 @@ with **Share this PC**, no server needed.
 - The Unraid server's address on your home network, for example `192.168.1.10`. A fixed address is best: set a DHCP
   reservation for it on your router.
 - A name for your home on the internet: your own domain, or a free dynamic DNS name like `myhome.duckdns.org`.
-  See [[Access from outside your home]] if you don't have one yet. You can finish this page with a placeholder and come
+  See [Access from outside your home](Access-from-outside-your-home.md) if you don't have one yet. You can finish this page with a placeholder and come
   back.
 
 ## 1. Let Unraid pull the signaling image
@@ -113,7 +113,7 @@ can point Uptime Kuma or another monitor at it.
 
 You can already test with PCs at home: in ViewCraft, **Set up server**, server address `http://192.168.1.10:8787`.
 The `http://` matters: without it ViewCraft assumes `https://`. For use away from home, set up
-[[Access from outside your home]] and switch each PC to the https name.
+[Access from outside your home](Access-from-outside-your-home.md) and switch each PC to the https name.
 
 ## 8. Optional: TURN over TLS (port 5349)
 
@@ -135,4 +135,4 @@ On the Docker tab, click **Update Stack** (or **Compose Pull** then **Compose Up
 images are built automatically whenever the server code changes on `main`. Your registered PCs and enrollment code are
 kept in the appdata folder.
 
-Next: [[Access from outside your home]].
+Next: [Access from outside your home](Access-from-outside-your-home.md).

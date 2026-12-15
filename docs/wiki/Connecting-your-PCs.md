@@ -1,4 +1,4 @@
-With the server running ([[Server setup on Unraid]]), each PC that should be reachable or should connect needs to be
+With the server running ([Server setup on Unraid](Server-setup-on-Unraid.md)), each PC that should be reachable or should connect needs to be
 signed in to it once.
 
 ## Sign each PC in to your server
