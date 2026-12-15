@@ -1,7 +1,7 @@
 {
   "name": "viewcraft",
   "productName": "ViewCraft",
-  "version": "1.8.0",
+  "version": "1.8.1",
   "description": "ViewCraft: remote desktop between your Windows PCs (by ID, through your own server) and a VNC viewer",
   "main": "src/main/main.js",
   "author": "Daniel",

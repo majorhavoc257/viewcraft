@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.8.1
+
+- Automatic updates are switched on: installed copies now find new versions by themselves.
+
 ## 1.8.0
 
 - What's new: after an update, ViewCraft says so once and links to these notes.
