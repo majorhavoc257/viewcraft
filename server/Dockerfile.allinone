@@ -1,0 +1,30 @@
+# ViewCraft server, all in one: signaling + coturn (TURN relay) + cloudflared (optional Cloudflare Tunnel).
+# Image ghcr.io/majorhavoc257/viewcraft-server. Run with host networking; see unraid/viewcraft-server.xml and
+# docs/wiki/Server-setup-on-Unraid.md.
+FROM node:24-alpine AS deps
+WORKDIR /app
+COPY package.json package-lock.json ./
+RUN npm ci --omit=dev && npm cache clean --force
+
+# coturn's own image (same coturn as the compose setup), with Node copied in from the official Node image.
+FROM coturn/coturn:4-alpine
+ARG TARGETARCH=amd64
+ARG CLOUDFLARED_VERSION=2026.12.0
+USER root
+COPY --from=deps /usr/local/bin/node /usr/local/bin/node
+COPY --from=deps /usr/lib/libstdc++.so.6 /usr/lib/libgcc_s.so.1 /usr/lib/
+ADD --chmod=755 https://github.com/cloudflare/cloudflared/releases/download/${CLOUDFLARED_VERSION}/cloudflared-linux-${TARGETARCH} /usr/local/bin/cloudflared
+ENV NODE_ENV=production DATA_DIR=/data PORT=8787
+WORKDIR /app
+COPY --from=deps /app/node_modules ./node_modules
+COPY package.json ./
+COPY src ./src
+RUN printf '#!/bin/sh\nexec node --disable-warning=ExperimentalWarning /app/src/cli.js "$@"\n' > /usr/local/bin/viewcraft \
+ && chmod 755 /usr/local/bin/viewcraft && mkdir -p /data \
+ && node --version && turnserver --version && cloudflared --version
+VOLUME /data
+EXPOSE 8787 3478/udp 3478/tcp 5349/tcp 49160-49200/udp
+HEALTHCHECK --interval=30s --timeout=5s --start-period=20s CMD wget -qO /dev/null "http://127.0.0.1:${PORT}/healthz" || exit 1
+# Starts as root only to give /data to PUID:PGID (99:100 by default), then drops to that user.
+ENTRYPOINT []
+CMD ["node", "--disable-warning=ExperimentalWarning", "src/allinone.js"]

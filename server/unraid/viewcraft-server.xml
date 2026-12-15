@@ -1,0 +1,27 @@
+<?xml version="1.0"?>
+<Container version="2">
+  <Name>ViewCraft</Name>
+  <Repository>ghcr.io/majorhavoc257/viewcraft-server:latest</Repository>
+  <Registry>https://github.com/majorhavoc257/viewcraft-releases</Registry>
+  <Network>host</Network>
+  <MyIP/>
+  <Shell>sh</Shell>
+  <Privileged>false</Privileged>
+  <Support>https://github.com/majorhavoc257/viewcraft-releases/blob/main/docs/Troubleshooting.md</Support>
+  <Project>https://github.com/majorhavoc257/viewcraft-releases</Project>
+  <Overview>ViewCraft remote desktop server: lets your ViewCraft PCs find each other by a 9-digit ID from anywhere, and relays the (end-to-end encrypted) connection when they can't reach each other directly. One container: signaling, TURN relay and an optional Cloudflare Tunnel. Nothing has to be filled in: the TURN secret and the enrollment code are made on first start (the code is in the log), and your public IP is found and followed when it changes. For use away from home, add a Cloudflare Tunnel token (or point Nginx Proxy Manager / SWAG at port 8787) and forward 3478 UDP+TCP and 49160-49200 UDP on your router.</Overview>
+  <Category>Network:Other Tools:</Category>
+  <WebUI>http://[IP]:8787/</WebUI>
+  <TemplateURL>https://raw.githubusercontent.com/majorhavoc257/viewcraft-releases/main/unraid/viewcraft-server.xml</TemplateURL>
+  <Icon>https://raw.githubusercontent.com/majorhavoc257/viewcraft-releases/main/unraid/icon.png</Icon>
+  <ExtraParams/>
+  <PostArgs/>
+  <CPUset/>
+  <Requires>Host networking: nothing else on Unraid may use ports 8787, 3478 or 49160-49200.</Requires>
+  <Config Name="Appdata" Target="/data" Default="/mnt/user/appdata/viewcraft" Mode="rw" Description="Database, TURN secret and enrollment code. Include it in your appdata backup. For TURN over TLS, put fullchain.pem and privkey.pem in a certs folder here." Type="Path" Display="always" Required="true" Mask="false">/mnt/user/appdata/viewcraft</Config>
+  <Config Name="Cloudflare Tunnel token" Target="TUNNEL_TOKEN" Default="" Mode="" Description="Optional. Paste the token of a Cloudflare Tunnel to reach the server from anywhere without opening 80/443. In Cloudflare, set the tunnel's public hostname to service HTTP, URL localhost:8787. Leave empty if you use Nginx Proxy Manager or SWAG." Type="Variable" Display="always" Required="false" Mask="true"/>
+  <Config Name="Web port" Target="PORT" Default="8787" Mode="" Description="Port for PCs and the health page. Change only if something else uses 8787." Type="Variable" Display="advanced" Required="false" Mask="false">8787</Config>
+  <Config Name="Public name for TURN" Target="PUBLIC_HOST" Default="" Mode="" Description="Optional. A name pointing straight at your home IP (DNS only, e.g. myhome.duckdns.org). Empty: the server finds your public IP itself. Needed for TURN over TLS." Type="Variable" Display="advanced" Required="false" Mask="false"/>
+  <Config Name="Enrollment code" Target="ENROLL_TOKEN" Default="" Mode="" Description="Optional. Your own code new PCs need once. Empty: one is made on first start and shown in the log." Type="Variable" Display="advanced" Required="false" Mask="true"/>
+  <Config Name="LAN IP" Target="LAN_IP" Default="" Mode="" Description="Optional. This server's address on your home network, only if the log shows the wrong one." Type="Variable" Display="advanced" Required="false" Mask="false"/>
+</Container>

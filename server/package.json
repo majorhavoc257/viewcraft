@@ -1,6 +1,6 @@
 {
   "name": "viewcraft-signaling",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "ViewCraft signaling server: finds remote desktops by ID and passes WebRTC setup messages between them",
   "main": "src/index.js",
   "private": true,

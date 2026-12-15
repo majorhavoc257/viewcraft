@@ -11,10 +11,11 @@ function createServer({ devices, config, log = console, probe = stunProbe }) {
 
   // Ask the TURN server for a STUN binding now and then, so the page can say whether coturn answers.
   let turnCheck = { at: 0, answering: null, probe: null };
-  const first = config.turnUrls.map(parseIceUrl).find(Boolean);
+  // Read the config each time: the all-in-one image updates the TURN address when the home IP changes.
   async function turnStatus() {
+    const first = config.turnProbe ? parseIceUrl(`turn:${config.turnProbe}`) : config.turnUrls.map(parseIceUrl).find(Boolean);
     if (!first) return turnCheck;
-    if (Date.now() - turnCheck.at > 30000) {
+    if (Date.now() - turnCheck.at > 30000 || turnCheck.probe !== `${first.host}:${first.port}`) {
       turnCheck = { at: Date.now(), answering: turnCheck.answering, probe: `${first.host}:${first.port}` };
       turnCheck.answering = await probe(first.host, first.port).catch(() => false);
     }
@@ -32,7 +33,8 @@ function createServer({ devices, config, log = console, probe = stunProbe }) {
       protocol: PROTOCOL_VERSION,
       enrollment: !!config.enrollToken,
       ...s,
-      turn: { configured, answering: t.answering, probe: t.probe, ttl: config.turnTtl },
+      turn: { configured, answering: t.answering, probe: t.probe, ttl: config.turnTtl, address: configured ? parseIceUrl(config.turnUrls[0])?.host || null : null },
+      ...(config.tunnel ? { tunnel: config.tunnel } : {}),
     };
   }
 

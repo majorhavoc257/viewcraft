@@ -42,10 +42,10 @@ the lock screen or sign-in screen), and Windows won't take input for programs ru
 From the Unraid terminal:
 
 ```
-docker exec viewcraft-signaling node src/cli.js list                # every registered PC, with last seen time
-docker exec viewcraft-signaling node src/cli.js remove 123456789    # remove a lost or old PC
-docker exec viewcraft-signaling node src/cli.js enroll-code         # show the enrollment code again
+docker exec ViewCraft viewcraft list                # every registered PC, with last seen time
+docker exec ViewCraft viewcraft remove 123456789    # remove a lost or old PC
+docker exec ViewCraft viewcraft enroll-code         # show the enrollment code again
 ```
 
-A removed PC needs the enrollment code to sign in again. If the code may have leaked, set a new `ENROLL_TOKEN` in the
-stack's `.env` and **Compose Up** again; PCs already registered keep working.
+A removed PC needs the enrollment code to sign in again. If the code may have leaked, edit the ViewCraft container,
+enter a new **Enrollment code** under **Show more settings** and **Apply**; PCs already registered keep working.
