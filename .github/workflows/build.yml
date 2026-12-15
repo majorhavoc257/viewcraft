@@ -68,6 +68,7 @@ jobs:
       # Actions storage quota is small). Manual runs keep the installer as a 1-day artifact instead.
       - name: Upload installer (manual runs)
         if: github.event_name == 'workflow_dispatch'
+        continue-on-error: true # never let the storage quota block publishing below
         uses: actions/upload-artifact@v4
         with:
           name: ViewCraft-Setup
@@ -78,20 +79,28 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
-      # A version with no release yet gets published; other pushes only build.
+      # A version with no release yet gets published, in this repo and in the public updates repo separately
+      # (so a manual run can fill in the public copy if it failed). Other pushes only build.
       - name: Check for a new version
         id: rel
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
+          RELEASES_TOKEN: ${{ secrets.RELEASES_TOKEN }}
         run: |
           v="v$(node -p "require('./package.json').version")"
           echo "tag=$v" >> "$GITHUB_OUTPUT"
           if gh release view "$v" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then echo "new=false" >> "$GITHUB_OUTPUT"; else echo "new=true" >> "$GITHUB_OUTPUT"; fi
+          pub=false
+          if [ "$HAS_RELEASES_TOKEN" = "true" ]; then
+            # Drafts don't count: a failed earlier attempt can leave one behind.
+            if ! GH_TOKEN="$RELEASES_TOKEN" gh release view "$v" --repo majorhavoc257/viewcraft-releases --json isDraft --jq 'select(.isDraft == false)' 2>/dev/null | grep -q .; then pub=true; fi
+          fi
+          echo "public=$pub" >> "$GITHUB_OUTPUT"
 
       - name: Release notes from CHANGELOG.md
-        if: steps.rel.outputs.new == 'true'
+        if: steps.rel.outputs.new == 'true' || steps.rel.outputs.public == 'true'
         shell: bash
         env:
           GITHUB_TAG: ${{ steps.rel.outputs.tag }}
@@ -116,7 +125,7 @@ jobs:
       # Public copy that installed apps check for updates. Turns on once the public
       # majorhavoc257/viewcraft-releases repo and the RELEASES_TOKEN secret exist.
       - name: Publish release (public updates repo)
-        if: steps.rel.outputs.new == 'true' && env.HAS_RELEASES_TOKEN == 'true'
+        if: steps.rel.outputs.public == 'true'
         uses: softprops/action-gh-release@v2
         with:
           repository: majorhavoc257/viewcraft-releases

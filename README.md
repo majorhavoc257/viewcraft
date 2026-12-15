@@ -182,8 +182,9 @@ npm run dist     # build the Windows installer into dist/
 ```
 
 Every push to `main` builds the installer on GitHub Actions and, when the version in `package.json` has no release yet,
-publishes it straight to release `vX.Y.Z` (no artifact storage used). A manual run (**Run workflow**) keeps the
-installer as a 1-day **ViewCraft-Setup** artifact instead.
+publishes it straight to release `vX.Y.Z` (no artifact storage used), here and in the public updates repo. A manual
+run on `main` (**Run workflow**) publishes whatever is missing (for example the public copy) and keeps the
+installer as a 1-day **ViewCraft-Setup** artifact too.
 
 ### Releases
 
