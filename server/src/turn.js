@@ -31,8 +31,8 @@ function parseIceUrl(url) {
   return { host, port: m[2] ? Number(m[2]) : secure ? 5349 : 3478 };
 }
 
-// Sends a STUN Binding Request over UDP and resolves true if any STUN Binding Success comes back.
-function stunProbe(host, port, timeoutMs = 1500) {
+// Sends a STUN Binding Request over UDP. Resolves the Binding Success response (a Buffer), or null on timeout/error.
+function stunRequest(host, port, timeoutMs = 1500) {
   return new Promise((resolve) => {
     const sock = dgram.createSocket(net.isIPv6(host) ? 'udp6' : 'udp4');
     const tid = crypto.randomBytes(12);
@@ -42,22 +42,58 @@ function stunProbe(host, port, timeoutMs = 1500) {
     req.writeUInt32BE(0x2112a442, 4); // magic cookie
     tid.copy(req, 8);
     let done = false;
-    const finish = (ok) => {
+    const finish = (msg) => {
       if (done) return;
       done = true;
       clearTimeout(timer);
       try {
         sock.close();
       } catch {}
-      resolve(ok);
+      resolve(msg);
     };
-    const timer = setTimeout(() => finish(false), timeoutMs);
-    sock.on('error', () => finish(false));
+    const timer = setTimeout(() => finish(null), timeoutMs);
+    sock.on('error', () => finish(null));
     sock.on('message', (msg) => {
-      if (msg.length >= 20 && msg.readUInt16BE(0) === 0x0101 && msg.subarray(8, 20).equals(tid)) finish(true);
+      if (msg.length >= 20 && msg.readUInt16BE(0) === 0x0101 && msg.subarray(8, 20).equals(tid)) finish(msg);
     });
-    sock.send(req, port, host, (err) => err && finish(false));
+    sock.send(req, port, host, (err) => err && finish(null));
   });
 }
 
-module.exports = { turnCredentials, iceServers, parseIceUrl, stunProbe };
+// Resolves true if the STUN server at host:port answers.
+async function stunProbe(host, port, timeoutMs = 1500) {
+  return !!(await stunRequest(host, port, timeoutMs));
+}
+
+// The IPv4 address a STUN response says the request came from (XOR-MAPPED-ADDRESS, or MAPPED-ADDRESS), or null.
+function mappedAddress(msg) {
+  if (!msg || msg.length < 20) return null;
+  const end = Math.min(msg.length, 20 + msg.readUInt16BE(2));
+  let plain = null;
+  for (let i = 20; i + 4 <= end; ) {
+    const type = msg.readUInt16BE(i);
+    const len = msg.readUInt16BE(i + 2);
+    const v = msg.subarray(i + 4, i + 4 + len);
+    if ((type === 0x0020 || type === 0x0001) && len >= 8 && v[1] === 0x01) {
+      const b = Buffer.from(v.subarray(4, 8));
+      if (type === 0x0020) for (let k = 0; k < 4; k++) b[k] ^= msg[4 + k];
+      const ip = Array.from(b).join('.');
+      if (type === 0x0020) return ip;
+      plain = ip;
+    }
+    i += 4 + len + ((4 - (len % 4)) % 4);
+  }
+  return plain;
+}
+
+// This network's public IPv4 address as a public STUN server sees it, or null.
+async function publicIp(servers = ['stun.cloudflare.com:3478', 'stun.l.google.com:19302'], timeoutMs = 2000) {
+  for (const s of servers) {
+    const i = s.lastIndexOf(':');
+    const ip = mappedAddress(await stunRequest(s.slice(0, i), Number(s.slice(i + 1)), timeoutMs));
+    if (ip) return ip;
+  }
+  return null;
+}
+
+module.exports = { turnCredentials, iceServers, parseIceUrl, stunProbe, stunRequest, mappedAddress, publicIp };

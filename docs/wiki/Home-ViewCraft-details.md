@@ -14,8 +14,8 @@ Download the installer from the latest release. Installed copies update themselv
 
 | Page | What it covers |
 | --- | --- |
-| [Server setup on Unraid](Server-setup-on-Unraid.md) | The signaling container and coturn, step by step with Docker Compose Manager |
-| [Access from outside your home](Access-from-outside-your-home.md) | Port forwarding, a domain or DuckDNS name, https with Nginx Proxy Manager, SWAG or Cloudflare Tunnel |
+| [Server setup on Unraid](Server-setup-on-Unraid.md) | One container from a Docker template, nothing to fill in |
+| [Access from outside your home](Access-from-outside-your-home.md) | Cloudflare Tunnel (built in), Nginx Proxy Manager or SWAG, TURN port forwarding, Tailscale |
 | [Connecting your PCs](Connecting-your-PCs.md) | Enrollment code, the 9-digit ID, Share this PC, unattended access |
 | [Troubleshooting](Troubleshooting.md) | Health page, logs, common problems and the management commands |
 
@@ -33,11 +33,14 @@ Download the installer from the latest release. Installed copies update themselv
                   through [coturn TURN relay] on Unraid
 ```
 
-- **Signaling** (`ghcr.io/majorhavoc257/viewcraft-signaling`) knows which PCs are online and passes the short
-  connection setup messages between them. It keeps each PC's ID and public key in a small SQLite file.
-- **TURN** (`coturn/coturn`) relays the traffic only when the two PCs can't reach each other directly. The traffic it
-  relays is still end-to-end encrypted.
-- Neither container ever sees your screen, keystrokes or files. Every setup message is signed by the PCs themselves,
+Both run in one container, `ghcr.io/majorhavoc257/viewcraft-server`:
+
+- **Signaling** knows which PCs are online and passes the short connection setup messages between them. It keeps each
+  PC's ID and public key in a small SQLite file.
+- **TURN** (coturn) relays the traffic only when the two PCs can't reach each other directly. The traffic it relays
+  is still end-to-end encrypted.
+- **Cloudflare Tunnel** (optional) makes the signaling server reachable over https without opening ports.
+- The server never sees your screen, keystrokes or files. Every setup message is signed by the PCs themselves,
   so even a compromised server can't pretend to be one of your PCs.
 
 ## Feature list

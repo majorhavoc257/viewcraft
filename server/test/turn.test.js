@@ -3,7 +3,7 @@ const test = require('node:test');
 const assert = require('node:assert');
 const crypto = require('crypto');
 const dgram = require('dgram');
-const { turnCredentials, parseIceUrl, stunProbe } = require('../src/turn');
+const { turnCredentials, parseIceUrl, stunProbe, mappedAddress, publicIp } = require('../src/turn');
 const { loadConfig } = require('../src/config');
 const { RateLimiter } = require('../src/ratelimit');
 
@@ -57,4 +57,37 @@ test('STUN probe sees a binding response', async () => {
   const port = dead.address().port; // bound but silent
   assert.strictEqual(await stunProbe('127.0.0.1', port, 300), false);
   dead.close();
+});
+
+// A STUN server that answers with XOR-MAPPED-ADDRESS 203.0.113.7:40000.
+function fakeStun() {
+  const srv = dgram.createSocket('udp4');
+  srv.on('message', (msg, rinfo) => {
+    const res = Buffer.alloc(32);
+    res.writeUInt16BE(0x0101, 0);
+    res.writeUInt16BE(12, 2);
+    msg.copy(res, 4, 4, 20); // cookie + transaction id
+    res.writeUInt16BE(0x0020, 20);
+    res.writeUInt16BE(8, 22);
+    res[25] = 0x01;
+    res.writeUInt16BE(40000 ^ 0x2112, 26);
+    [203, 0, 113, 7].forEach((b, k) => (res[28 + k] = b ^ res[4 + k]));
+    srv.send(res, rinfo.port, rinfo.address);
+  });
+  return new Promise((r) => srv.bind(0, '127.0.0.1', () => r(srv)));
+}
+
+test('public IP comes from the STUN mapped address', async () => {
+  const srv = await fakeStun();
+  const dead = dgram.createSocket('udp4');
+  await new Promise((r) => dead.bind(0, '127.0.0.1', r));
+  const deadPort = dead.address().port;
+  dead.close();
+  assert.strictEqual(await publicIp([`127.0.0.1:${deadPort}`, `127.0.0.1:${srv.address().port}`], 300), '203.0.113.7');
+  srv.close();
+});
+
+test('mapped address ignores junk', () => {
+  assert.strictEqual(mappedAddress(null), null);
+  assert.strictEqual(mappedAddress(Buffer.alloc(20)), null);
 });

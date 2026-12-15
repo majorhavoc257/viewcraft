@@ -1,5 +1,8 @@
 name: Signaling server
 
+# Builds two images from server/: viewcraft-signaling (signaling only, for the compose setup) and
+# viewcraft-server (all in one: signaling + coturn + cloudflared, for the Unraid template).
+
 on:
   push:
     branches: [main]
@@ -53,3 +56,17 @@ jobs:
           labels: |
             org.opencontainers.image.source=https://github.com/${{ github.repository }}
             org.opencontainers.image.description=ViewCraft signaling server
+
+      - name: Build and push the all-in-one image
+        uses: docker/build-push-action@v6
+        with:
+          context: server
+          file: server/Dockerfile.allinone
+          platforms: linux/amd64
+          push: ${{ github.event_name != 'pull_request' }}
+          tags: |
+            ghcr.io/${{ github.repository_owner }}/viewcraft-server:latest
+            ghcr.io/${{ github.repository_owner }}/viewcraft-server:${{ github.sha }}
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.description=ViewCraft server: signaling, TURN relay and optional Cloudflare Tunnel in one container

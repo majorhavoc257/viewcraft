@@ -53,6 +53,8 @@ ${row('PCs online', String(h.online))}
 ${row('PCs registered', String(h.registered))}
 ${row('New PCs', h.enrollment ? 'Allowed with the enrollment code' : 'Closed', h.enrollment ? 'ok' : 'warn')}
 ${row('TURN relay', turnText, turnState)}
+${h.turn.address ? row('Relay address for PCs', esc(h.turn.address)) : ''}
+${h.tunnel ? row('Cloudflare Tunnel', esc(h.tunnel.text), h.tunnel.state) : ''}
 ${row('Refused since start', String(h.refusedSinceStart))}
 </div>
 <footer>Version ${esc(h.version)} · protocol ${h.protocol} · JSON at <code>/health</code></footer>

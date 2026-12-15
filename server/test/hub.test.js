@@ -128,12 +128,28 @@ test('health JSON and page', async () => {
   assert.strictEqual(h.ok, true);
   assert.strictEqual(h.online, 1);
   assert.strictEqual(h.registered, 1);
-  assert.deepStrictEqual(h.turn, { configured: true, answering: true, probe: '127.0.0.1:3478', ttl: 600 });
+  assert.deepStrictEqual(h.turn, { configured: true, answering: true, probe: '127.0.0.1:3478', ttl: 600, address: '127.0.0.1' });
   const page = await (await fetch(`${s.http}/`)).text();
   assert.match(page, /PCs online<\/span><span class="value">1</);
   assert.match(page, /Answering at 127\.0\.0\.1:3478/);
   assert.strictEqual((await fetch(`${s.http}/nope`)).status, 404);
   a.close();
+  await s.stop();
+});
+
+test('health follows TURN changes made while running (all-in-one image)', async () => {
+  const seen = [];
+  const s = await start({ turnSecret: 'x', turnUrls: ['turn:203.0.113.7:3478'], turnProbe: '192.168.1.10:3478', tunnel: { state: 'ok', text: 'Connected' } }, async (h, p) => (seen.push(`${h}:${p}`), true));
+  let h = await (await fetch(`${s.http}/health`)).json();
+  assert.strictEqual(h.turn.probe, '192.168.1.10:3478');
+  assert.strictEqual(h.turn.address, '203.0.113.7');
+  assert.deepStrictEqual(h.tunnel, { state: 'ok', text: 'Connected' });
+  s.hub.config.turnUrls = ['turn:198.51.100.2:3478'];
+  h = await (await fetch(`${s.http}/health`)).json();
+  assert.strictEqual(h.turn.address, '198.51.100.2');
+  const page = await (await fetch(`${s.http}/`)).text();
+  assert.match(page, /Cloudflare Tunnel/);
+  assert.match(page, /198\.51\.100\.2/);
   await s.stop();
 });
 

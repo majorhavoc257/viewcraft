@@ -1,109 +1,118 @@
 To connect by ID when you're away from home, two things must be reachable from the internet:
 
-1. **The signaling server**, over **https** (secure WebSocket, `wss://`). This goes through a reverse proxy or a
-   Cloudflare Tunnel, which gives it a certificate.
-2. **coturn**, on its own ports, forwarded straight from the router. TURN can't go through a reverse proxy or
-   Cloudflare.
+1. **The signaling server**, over **https** (secure WebSocket, `wss://`). A **Cloudflare Tunnel** does this with no
+   ports opened, or a reverse proxy (Nginx Proxy Manager, SWAG) with ports 80 and 443 forwarded.
+2. **The TURN relay**, on its own ports forwarded from the router. TURN is UDP traffic: it **can't go through a
+   Cloudflare Tunnel** or a reverse proxy.
 
 Do [Server setup on Unraid](Server-setup-on-Unraid.md) first.
 
-## Step 1: a name for your home
+## Do I need the relay?
 
-ViewCraft PCs need a name that points to your home's internet address.
+Often not. Most of the time two PCs find a direct path to each other (the status bar says **Direct**), and the
+signaling server alone is enough. The relay is the fallback for networks where that fails: strict company or hotel
+Wi-Fi, mobile networks, double NAT. Without it those connections fail instead of showing **Relayed**.
 
-| You have | Use |
+So the options are:
+
+| You do | Works |
 | --- | --- |
-| Your own domain | An A record, e.g. `home.example.com`, pointing at your home IP, kept up to date by a dynamic DNS updater (most home IPs change). On Unraid, the **cloudflare-ddns** or **ddclient** containers do this. |
-| No domain | A free **DuckDNS** name: sign in at duckdns.org, create `myhome.duckdns.org`, and run the **duckdns** container from Community Applications with your token so it stays current. |
-| Cloudflare for DNS | Same as your own domain, but the record for `TURN_HOST` must be **DNS only** (grey cloud). The signaling name can be proxied (orange) or go through a tunnel. |
+| Signaling (step 1) + forward the TURN ports (step 2) | Everywhere. Recommended. |
+| Signaling only (step 1) | When a direct path works, which is most of the time. |
+| Tailscale on both PCs, plus signaling | Everywhere, with no port forwarding: see [With Tailscale](#with-tailscale). |
 
-Usually you'll have two names: `home.example.com` (used as `TURN_HOST`, must be DNS only) and
-`viewcraft.example.com` (the signaling address the PCs use). With DuckDNS, any name under yours works without extra
-setup, so `viewcraft.myhome.duckdns.org` already points home.
+## Step 1: https for the signaling server
 
-## Step 2: forward ports on your router
+Pick **one**. When it works, opening `https://viewcraft.example.com` shows the ViewCraft health page.
+
+### Option A: Cloudflare Tunnel (easiest, no ports opened)
+
+Your domain must use Cloudflare for DNS. The ViewCraft container runs the tunnel itself.
+
+1. In the Cloudflare dashboard, open **Zero Trust**, **Networks**, **Tunnels**, **Create a tunnel**, type
+   **Cloudflared**, and give it a name like `viewcraft`.
+2. On the install page, copy the **token**: the long text after `--token` in any of the commands shown. You don't
+   need to run those commands.
+3. Add a **Public hostname**: subdomain `viewcraft`, your domain, service type **HTTP**, URL `localhost:8787`.
+   WebSockets work through tunnels without extra settings.
+4. On Unraid, click the ViewCraft icon on the Docker tab, **Edit**, paste the token into **Cloudflare Tunnel token**
+   and **Apply**.
+
+The health page then shows **Cloudflare Tunnel: Connected**. If it says *Token refused*, copy the token again.
+
+Don't put Cloudflare Access (a login page) in front of the signaling hostname: ViewCraft can't sign in through it.
+
+Already running a **cloudflared** container for other services? Leave the token empty and add the public hostname to
+your existing tunnel instead, with URL `192.168.1.10:8787` (your Unraid address).
+
+### Option B: Nginx Proxy Manager
+
+You need a name pointing at your home IP: your own domain, or a free [DuckDNS](https://www.duckdns.org) name kept
+current by the **duckdns** container from Community Applications. Forward ports 80 and 443 to Nginx Proxy Manager
+(on Unraid it usually runs on 1880 and 18443: forward outside 80 to 1880 and 443 to 18443).
+
+1. Open Nginx Proxy Manager, **Hosts**, **Proxy Hosts**, **Add Proxy Host**.
+2. **Details** tab: Domain Names `viewcraft.example.com`, Scheme `http`, Forward Hostname / IP `192.168.1.10` (your
+   Unraid address), Forward Port `8787`. Turn on **Websockets Support** and **Block Common Exploits**.
+3. **SSL** tab: **Request a new SSL Certificate**, turn on **Force SSL** and **HTTP/2 Support**, save.
+
+### Option C: SWAG
+
+Same name and port forwarding as option B. In `/mnt/user/appdata/swag/nginx/proxy-confs/`, create
+`viewcraft.subdomain.conf`:
+
+```nginx
+server {
+    listen 443 ssl;
+    listen [::]:443 ssl;
+    server_name viewcraft.*;
+
+    include /config/nginx/ssl.conf;
+    client_max_body_size 0;
+
+    location / {
+        include /config/nginx/proxy.conf;
+        include /config/nginx/resolver.conf;
+        set $upstream_app 192.168.1.10;
+        set $upstream_port 8787;
+        set $upstream_proto http;
+        proxy_pass $upstream_proto://$upstream_app:$upstream_port;
+    }
+}
+```
+
+SWAG's `proxy.conf` already passes the WebSocket upgrade headers. Add `viewcraft` to the `SUBDOMAINS` setting of the
+SWAG container (unless you use a wildcard certificate), then restart SWAG.
+
+Don't forward 8787 itself: the signaling server should only be reached through https.
+
+## Step 2: forward the TURN ports
 
 In the router's port forwarding page (sometimes called *virtual servers* or *NAT*), forward these to the Unraid
 server's address (e.g. `192.168.1.10`), same port inside and outside:
 
-| Port | Protocol | For | Needed? |
-| --- | --- | --- | --- |
-| 3478 | UDP **and** TCP | TURN and STUN | Yes |
-| 49160-49200 | UDP | TURN relay traffic | Yes |
-| 5349 | TCP | TURN over TLS | Only if you did step 8 of the setup page |
-| 443 (and 80) | TCP | Reverse proxy, for the signaling server | Only with Nginx Proxy Manager or SWAG. **Not** with Cloudflare Tunnel. |
+| Port | Protocol | For |
+| --- | --- | --- |
+| 3478 | UDP **and** TCP | TURN and STUN |
+| 49160-49200 | UDP | TURN relay traffic |
+| 5349 | TCP | Only if you set up TURN over TLS |
 
-Don't forward 8787 itself: the signaling server should only be reached through https.
-
-Unraid's own web interface uses ports 80 and 443 by default. That's why Nginx Proxy Manager and SWAG usually run on
-other ports (like 1880 and 18443) on Unraid; then forward outside port 80 to 1880 and 443 to 18443.
+That's all: the container tells PCs your public IP and follows it when it changes (it checks every 5 minutes and
+restarts the relay with the new address). You don't need a DNS name for the relay. If you'd like PCs to use a name
+instead, set **Public name for TURN** to one that points straight at your home IP; with Cloudflare that record must be
+**DNS only** (grey cloud), never proxied.
 
 If your internet provider uses **CGNAT** (the router's WAN address starts with `100.64`-`100.127`, or differs from what
-whatismyip shows), forwarding won't work. Ask the provider for a public IP, or run only the `turn` service on a small
-cloud VPS with the same `TURN_SECRET` and point `TURN_HOST` at the VPS.
+whatismyip shows), forwarding won't work. Ask the provider for a public IP, or use Tailscale.
 
-## Step 3: https for the signaling server
+### With Tailscale
 
-Pick **one** of the three. In all of them, the target is `http://<unraid address>:8787` and **WebSockets must be
-on**. When it works, opening `https://viewcraft.example.com` shows the ViewCraft health page.
+If you'd rather not open any ports, install [Tailscale](https://tailscale.com) on the PCs you connect between (and
+sign them in to the same tailnet). ViewCraft then usually finds a direct path between them over Tailscale, which works
+through CGNAT and strict networks, so the relay isn't needed. Keep the signaling server on the Cloudflare Tunnel so
+PCs still find each other by ID.
 
-### Option A: Nginx Proxy Manager
-
-1. Install **Nginx-Proxy-Manager-Official** from Community Applications if you don't have it, and forward 80 and 443
-   to it (step 2).
-2. Open its web UI, **Hosts**, **Proxy Hosts**, **Add Proxy Host**.
-3. **Details** tab:
-   - Domain Names: `viewcraft.example.com`
-   - Scheme: `http`
-   - Forward Hostname / IP: `192.168.1.10` (your Unraid address)
-   - Forward Port: `8787`
-   - Turn on **Websockets Support** and **Block Common Exploits**.
-4. **SSL** tab: **Request a new SSL Certificate**, turn on **Force SSL** and **HTTP/2 Support**, agree to the Let's
-   Encrypt terms, save.
-
-### Option B: SWAG
-
-1. In `/mnt/user/appdata/swag/nginx/proxy-confs/`, create `viewcraft.subdomain.conf` with:
-
-   ```nginx
-   server {
-       listen 443 ssl;
-       listen [::]:443 ssl;
-       server_name viewcraft.*;
-
-       include /config/nginx/ssl.conf;
-       client_max_body_size 0;
-
-       location / {
-           include /config/nginx/proxy.conf;
-           include /config/nginx/resolver.conf;
-           set $upstream_app 192.168.1.10;
-           set $upstream_port 8787;
-           set $upstream_proto http;
-           proxy_pass $upstream_proto://$upstream_app:$upstream_port;
-       }
-   }
-   ```
-
-   SWAG's `proxy.conf` already passes the WebSocket upgrade headers.
-2. Add `viewcraft` to the `SUBDOMAINS` setting of the SWAG container (unless you use a wildcard certificate), then
-   restart SWAG.
-
-### Option C: Cloudflare Tunnel (no 80/443 forwarding)
-
-Your domain must use Cloudflare for DNS.
-
-1. In the Cloudflare dashboard, **Zero Trust**, **Networks**, **Tunnels**, **Create a tunnel** (type Cloudflared).
-   Copy the token it shows.
-2. On Unraid, install the **cloudflared** container from Community Applications and give it that token.
-3. In the tunnel, add a **Public hostname**: subdomain `viewcraft`, your domain, service type **HTTP**, URL
-   `192.168.1.10:8787`. WebSockets work through tunnels without extra settings.
-4. Still forward the TURN ports (3478, 49160-49200) on the router, and keep `TURN_HOST` as a **DNS only** record that
-   your DDNS updater keeps current. The tunnel only carries the signaling server.
-
-Don't put Cloudflare Access (a login page) in front of the signaling hostname: ViewCraft can't sign in through it.
-
-## Step 4: switch your PCs to the https name
+## Step 3: switch your PCs to the https name
 
 On each PC, open **Set up server** on the This PC card and change the server address to `viewcraft.example.com`
 (no `https://` needed). The PC keeps its ID and doesn't need the enrollment code again.
@@ -112,6 +121,6 @@ On each PC, open **Set up server** on the This PC card and change the server add
 
 With a phone on mobile data (Wi-Fi off), open `https://viewcraft.example.com`: you should see the health page. Then try
 a real connection from a PC on another network, like a phone hotspot. The status bar says **Direct** or **Relayed**;
-both are fine. Relayed means coturn is doing its job.
+both are fine. Relayed means the TURN relay is doing its job.
 
 Next: [Connecting your PCs](Connecting-your-PCs.md).
